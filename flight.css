@@ -1,0 +1,10 @@
+#flight,#halo{position:fixed;inset:0;pointer-events:none;width:100%;height:100%}
+#first,#castle{clip-path:url(#glassEdge)}
+#audio{
+ position:fixed;right:max(14px,env(safe-area-inset-right));bottom:var(--bottom);
+ width:44px;height:44px;box-shadow:none;background:#080e18b3;
+ border:1px solid #e6ba773d;color:#d9d4c9
+}
+#audio[hidden],#audio[aria-pressed=false] .on,#audio[aria-pressed=true] .off{display:none}
+#audio[aria-pressed=true],#audio:hover{color:#ffda90;border-color:#e8c99977}
+#audio svg{width:20px;height:20px;stroke-width:1.55}
