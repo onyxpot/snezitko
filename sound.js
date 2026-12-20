@@ -2,7 +2,7 @@
   'use strict';
   const byId = id => document.getElementById(id);
   const mute = byId('audio');
-  const files = {whisk:'sound/oteze.wav', rub:'sound/treni.wav', voice: 'sound/santa.wav', bells: 'sound/rolnicky.wav'};
+  const files = {whisk:'sound/oteze.wav?v=177ae8a', rub:'sound/treni.wav', voice: 'sound/santa.wav', bells: 'sound/rolnicky.wav'};
   const decoded = {}, requests = {};
   const AC = window.AudioContext || window.webkitAudioContext;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
