@@ -1800,7 +1800,16 @@ const orbitFrame=(()=>{
    M=[X[0]*s,Y[0]*s,Z[0]*s,pos[0], X[1]*s,Y[1]*s,Z[1]*s,pos[1], X[2]*s,Y[2]*s,Z[2]*s,pos[2]];
    if(wave)M=mult(M,pose(0,0,0,wave));
    if(sled){
-    if(airborne<1)for(const k of sides)mark(at(0,-51,k*32),X,25,(1-airborne)*sat(1-jump/6));
+    if(airborne<1)for(const k of sides){
+     const P=at(0,-51,k*32);
+     // A fixed-width 2D contact streak flips at the horizon. Project the
+     // footprint along the rail and fade before the tangent degenerates.
+     const face=(P[2]-radius*radius/F)/radius;
+     if(face<=.035)continue;
+     const [a,b]=project(add(P,X,-25*sc)),[c,d]=project(add(P,X,25*sc));
+     const half=.5*hypot(c-a,d-b)*(F-P[2])/(sc*F);
+     mark(P,X,min(25,half),smooth((face-.035)/.26)*(1-airborne)*sat(1-jump/6))
+    }
     return
    }
    // The foot is planted only on its power stroke. Intersect the actual
