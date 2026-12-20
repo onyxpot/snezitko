@@ -320,19 +320,18 @@ function stag(p,id,t,kick){
  }
  pop();pop();return bits
 }
-// The audio graph is only created by a gesture. Its output follows the sleigh across the stereo field.
-let ac,pan,level,voice,enabled=false,sounded=false,nextRing=0,ringNo=0,voiceOn=true;
+// Sound is requested by default. A browser can keep the context suspended until
+// a gesture. Only the sound button changes the listener's choice.
+let ac,pan,level,voice,ready=false,sounded=false,nextRing=0,ringNo=0,voiceOn=true;
 let firstCall=true,muted=false;
 const supportsAudio=!!(window.AudioContext && AudioContext.prototype.createStereoPanner);
-function setSound(on){
- enabled=on;
- audioButton.setAttribute('aria-pressed',String(on));
- audioButton.title=on?'Ztlumit zvuk':'Zapnout zvuk';
- if(!on&&ac)level.gain.setTargetAtTime(0,ac.currentTime,.025)
+function silence(){
+ ready=false;
+ if(ac&&level)level.gain.setTargetAtTime(0,ac.currentTime,.025)
 }
 async function activate(){
  if(!supportsAudio||muted||reduced.matches)return;
- if(ac?.state==='running'&&enabled)return;
+ if(ac?.state==='running'&&ready)return;
  try{
   if(!ac){
    ac=new AudioContext();pan=ac.createStereoPanner();level=ac.createGain();level.gain.value=0;
@@ -341,11 +340,14 @@ async function activate(){
    fetch('ho.wav').then(r=>r.arrayBuffer()).then(b=>ac.decodeAudioData(b)).then(b=>voice=b)
     .catch(error=>console.warn('Hlas se nepodařilo načíst',error))
   }
-  await ac.resume();
-  if(muted||reduced.matches||ac.state!=='running')return;
-  setSound(true);nextRing=0;
+  // Retry directly inside a gesture even if a previous resume is still pending.
+  if(ac.state!=='running')await ac.resume();
+  if(muted||reduced.matches||ac.state!=='running'||ready)return;
+  ready=true;nextRing=0;
   if(firstCall&&(rest||time>11.8))restart()
- }catch(error){setSound(false);console.warn('Zvuk není dostupný',error)}
+ }catch(error){
+  if(error.name!=='NotAllowedError')console.warn('Zvuk není dostupný',error)
+ }
 }
 function gesture(e){
  if(!e.isTrusted||audioButton.contains(e.target)||e.ctrlKey||e.altKey||e.metaKey)return;
@@ -410,7 +412,7 @@ function jingle(now){
  }
 }
 function music(x,volume,speak){
- if(!ac||!enabled||document.hidden)return;
+ if(!ready||muted||ac.state!=='running'||document.hidden)return;
  const now=ac.currentTime;
  pan.pan.setTargetAtTime(max(-.92,min(.92,x)),now,.08);
  level.gain.setTargetAtTime(volume*.52,now,.08);
@@ -439,7 +441,7 @@ function restart(){
  clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
  sounded=false;voiceOn=Math.random()<.54;nextRing=0;
  audioButton.hidden=paused||!supportsAudio;
- if(paused)setSound(false);
+ if(paused)silence();
  wake()
 }
 function frame(now){
@@ -528,8 +530,10 @@ function frame(now){
 }
 for(const type of ['pointerdown','pointerup','keydown','click'])addEventListener(type,gesture,{capture:true});
 audioButton.onclick=()=>{
- muted=enabled;
- if(muted)setSound(false);else activate()
+ muted=!muted;
+ audioButton.setAttribute('aria-pressed',String(!muted));
+ audioButton.title=muted?'Zapnout zvuk':'Ztlumit zvuk';
+ if(muted)silence();else activate()
 };
 $('flakes').addEventListener('click',()=>{
  if(!reduced.matches&&$('flakes').getAttribute('aria-pressed')==='false'){
@@ -542,5 +546,6 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden){last=performance.now();if(!rest)wake()}
 });
 addEventListener('resize',()=>{size();if(!rest)wake()});
-reduced.addEventListener('change',restart);size();restart()
+reduced.addEventListener('change',()=>{restart();activate()});
+size();restart();activate()
 })();
