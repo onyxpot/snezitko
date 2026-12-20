@@ -27,6 +27,7 @@ uniform vec3 frame;
 uniform float shadowSpan;
 uniform vec3 origin;
 uniform bool depthOnly;
+uniform vec4 orbitGlass;
 out vec3 N,P,Q,shadowPos;
 out vec4 paint;
 void main(){
@@ -52,16 +53,17 @@ void main(){
  paint=tint;
  Q=taper.x<0.?vec3(p.y,p.x,-9999.):q*vec3(length(m[0]),length(m[1]),length(m[2]))/origin.z;
  vec3 L=normalize(vec3(-.46,1.,.58)),X=normalize(cross(vec3(0.,1.,0.),L)),Y=cross(L,X);
- vec3 r=(P-vec3(origin.xy,0.))/origin.z;
+ vec3 r=(P-vec3(origin.xy,orbitGlass.w))/origin.z;
  shadowPos=vec3(dot(X,r),dot(Y,r),-dot(L,r))/vec3(shadowSpan,shadowSpan,550.);
  float w=frame.z-P.z;
- gl_Position=depthOnly?vec4(shadowPos,1.):vec4(2.*P.xy*frame.z/frame.xy,-P.z,w);
+ gl_Position=depthOnly?vec4(shadowPos,1.):vec4(2.*(P.xy*frame.z-orbitGlass.xy*P.z)/frame.xy,-P.z*(orbitGlass.z>0.? .36:1.),w);
 }`);
 shader(gl.FRAGMENT_SHADER,`
 in vec3 N,P,Q,shadowPos;
 in vec4 paint;
 uniform vec3 lamp,origin;
 uniform bool depthOnly;
+uniform vec4 orbitGlass;
 uniform highp sampler2DShadow shadowMap;
 uniform highp sampler2D depthMap;
 uniform vec3 frame;
@@ -90,7 +92,7 @@ float contact(vec3 n){
   vec2 stepPx=axis*max(1.3,s*distance);
   float z=texture(depthMap,uv+stepPx/viewport).r;
   float a=z*2.-1.;
-  float dz=(-a*frame.z/(1.-a)-P.z)/origin.z;
+  float dz=(-a*frame.z/((orbitGlass.z>0.?.36:1.)-a)-P.z)/origin.z;
   vec3 ray=vec3(stepPx/s,dz);
   shadow+=max(0.,dot(n,normalize(ray))-.17)*(1.-smoothstep(3.,16.,length(ray)));
  }
@@ -105,6 +107,12 @@ vec3 sky(vec3 r){
 }
 void main(){
  if(depthOnly){frag=vec4(1.);return;}
+ if(orbitGlass.z>0.){
+  vec3 ray=P-vec3(orbitGlass.xy,frame.z);
+  float t=clamp(-ray.z*frame.z/dot(ray,ray),0.,1.);
+  vec3 nearest=vec3(0.,0.,frame.z)+t*ray;
+  if(dot(nearest,nearest)<orbitGlass.z*orbitGlass.z)discard;
+ }
  vec3 n=normalize(N),l=normalize(vec3(-.46,1.,.58)),v=normalize(vec3(-P.xy,frame.z-P.z));
  vec3 albedo=pow(paint.rgb,vec3(2.2));
  float metal=float(round(paint.a)==1.),fur=float(round(paint.a)==3.),cloth=float(round(paint.a)==4.),wood=float(round(paint.a)==5.);
@@ -872,6 +880,7 @@ function joint(A,B,l1,l2,bend){
 function legPose(k,front,p){
  const [dx,y]=hoofPath(p,front),x=front?22:-24,z=k*(front?7.1:7.45);
  const root=[x,front?6:5,z],hoof=[x+dx,y,z];
+ if(soleContact)soleContact(hoof,p);
  const flex=smooth((y+42)/24),theta=(front?-.31:.61)+dx*.016+flex*(front?.19:.29);
  const elbow=[x+17*sin(theta),root[1]-17*cos(theta),z];
  const mid=joint(elbow,hoof,front?18:20,front?21:22,front?1:-1);
@@ -1194,7 +1203,7 @@ function stag(p,id,t,kick){
 const audio=window.teamAudio;
 const halo=document.createElement('canvas');cv.before(halo);halo.id='halo';const h=halo.getContext('2d');
 let last=performance.now(),time=0,age=0,paused=false,rest=0,frameId,
- shock=100,wd=0,ht=0,dpr=1,F=1;
+ wd=0,ht=0,dpr=1,F=1;
 function size(){
  wd=innerWidth;ht=innerHeight;dpr=min(devicePixelRatio,2);
  cv.width=halo.width=wd*dpr;cv.height=halo.height=ht*dpr;
@@ -1208,100 +1217,217 @@ function lightSpot(x,y,r,intensity,color){
 }
 function wake(){if(!frameId&&!document.hidden)frameId=requestAnimationFrame(frame)}
 function restart(){
- clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
+ impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
  audioButton.hidden=paused||!audio||audioButton.disabled;
  if(paused)audio?.stop();else audio?.restart();
  wake()
 }
+// Propagate each impulse from the lead animals to the runners. Overlapping
+// impulses share the available clearance without resetting the previous pose.
+const impulses=[];
+function recoil(delay){
+ let free=1,settle=0;
+ for(const start of impulses){
+  const u=time-start-delay;
+  if(u<0||u>1.92)continue;
+  const spring=smooth(u/.39)*(1-smooth((u-.39)/.98));
+  free*=1-spring;
+  settle=max(settle,.085*sin(PI*sat((u-1.22)/.68))**2)
+ }
+ return 1-free-free*settle
+}
 function frame(now){
  frameId=0;const dt=min(.08,max(0,(now-last)/1000));last=now;
- const dir=-1,portrait=wd<ht*.86,duration=14.8;
- if(!paused){age+=dt;time+=dt;shock+=dt}
+ const duration=25.2;
+ if(!paused){age+=dt;time+=dt}
  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);h.clearRect(0,0,wd,ht);
  if(time>=duration){
   audio?.stop();
   if(!reduced.matches){rest=setTimeout(restart,(48+44*Math.random())*1000)}
   return
  }
- const progress=paused ? .51 : time/duration, t=age, kick=shock<3?sin(PI*min(1,shock/2.6))**2:0;
- const u=portrait?-.29+1.66*progress:-.16+1.44*progress;
- const xFraction=1-u;
- const near=gaussian(u-.53,.415);
- const orbRect=orb.getBoundingClientRect(),top=orbRect.top+.059*orbRect.width;
- const wScale=min(wd/(portrait?892:1280),ht/680,1.45);
- const scale=wScale*(.63+.39*near);
- const cx=(xFraction-.5)*wd;
- // Each pair samples its own stretch of the flight path.
- function altitude(x){
-  const X=.5+x/wd;
-   const apex=max(portrait?min(ht*.246,top-29):scale*123+9,top*.57);
-   const along=gaussian(X-.50,.334);
-   return apex+(1-along)*(portrait?.24:.325)*ht-kick*min(55,ht*.069)*(1-.82*along)
- }
- const zAngle=dir*(.12*cos(u*5.2)+.04), yaw=PI+zAngle;
- const pitch=-.07+.07*sin(u*4), origin=ht/2-altitude(cx);
- M=pose(cx,origin,0,0,yaw,pitch,scale);
- const assembly=M;
- function locate(x,z,dy,roll=0,sc=1){
-  const p=at(x,0,z),X=p[0],localY=(ht/2-altitude(X)-origin)/scale;
-  const slope=Math.atan((altitude(X-3)-altitude(X+3))/6)*dir;
-  push(x,localY+dy,z,slope+roll,0,0,sc)
- }
- const float=paused?0:3.1*sin(t*3.1);
- locate(-219,0,float,.024*sin(3.1*t-.3)+kick*.06);
- const couplings=[at(79,2,-33),at(79,2,33)];
- const {hands,lamp}=coach(t,kick);pop();
- let previous=hands,trace=couplings;
- for(let pair=0;pair<3;pair++){
-  let bits=[],hitch=[];
-  for(let n=0;n<2;n++){
-   const id=pair*2+n,sign=n?1:-1;
-   const p=t*(7.72+.115*sin(id*4.12))+[0,2.45,1.33,4.76,3.8,1.72][id];
-   const bob=4.2*sin(p-.35)+1.85*sin(p*2)+1.9*sin(t*3+id);
-   locate(-43+pair*142-sign*24+2.6*cos(p),sign*(38+pair*5),10+pair*2+bob+sign*10+kick*(6+pair*3),.062*sin(p+.7)+.035*kick,1-.026*(id%3));
-   bits.push(stag(p,id,t,kick)[n]);hitch.push(at(-8,4,sign*12));
-   pop()
-  }
-  M=I;
-  for(let j=0;j<2;j++){
-   const tether=(start,to,sag,r,color)=>{
-    const point=f=>start.map((v,k)=>v*(1-f)+to[k]*f-(k===1?sag*scale:0));
-    curve(color,r*scale,start,point(.31),point(.7),to,12)
-   };
-   tether(previous[j],bits[j],15+3*sin(t*4+pair+j),.87,'a76b3ek');
-   tether(trace[j],hitch[j],8+2*sin(t*4+j),1.23,'70412dk');
-  }
-  previous=bits;trace=hitch;M=assembly
- }
- const opacity=smooth((1-progress)*8);
- gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);
- renderLit(cx,origin,scale);
- const screen=p=>[wd*.5+p[0]*F/(F-p[2]),ht*.5-p[1]*F/(F-p[2])];
- const [lx,ly]=screen(lamp);
- h.globalAlpha=opacity;lightSpot(lx,ly,scale*76,.76+.07*sin(12*t),'255,167,62');
- {
-  const trail=screen(at(-313,float,0));
-  for(let i=0;i<62;i++){
-   const a=(i*.618+t*.54)%1,dx=dir*a*284*scale;
-   const px=trail[0]-dx,py=altitude(px-wd/2)+(trail[1]-altitude(trail[0]-wd/2))+scale*(sin(i*65+2*t)*(4+22*a)+a*46);
-   const radius=scale*(.95+1.5*(i%7===0))*(1-a*.45);
-   h.fillStyle='rgba(255,215,144,'+((1-a)*(.63+.3*sin(t*6+i)))+')';h.beginPath();h.arc(px,py,radius,0,tau);h.fill()
-  }
-  {
-   const edge=orbRect.width*.397,ox=orbRect.left+.5*orbRect.width,oy=orbRect.top+.457*orbRect.width;
-   const a=Math.atan2(ly-oy,lx-ox);
-   lightSpot(ox+cos(a)*edge,oy+sin(a)*edge,min(wd,ht)*.127,.48*gaussian(hypot(lx-ox,ly-oy)-edge,105)+.21*kick,'255,199,115')
-  }
- }
- const covered=hypot(lx-wd/2,ly-(orbRect.top+orbRect.width*.457))<orbRect.width*.39;
- if(!paused)audio?.music((lx-wd/2)/(.55*wd),opacity*(covered?.26:.48+.5*near),progress>.34,time);
+ orbitFrame(paused?duration*.48:time,age);
  if(!paused)wake()
 }
-$('flakes').addEventListener('click',()=>{
- if(!reduced.matches&&$('flakes').getAttribute('aria-pressed')==='false'){
-  if(rest||time>11.8){restart();time=2.7}
-  shock=0
+// A physical ring on the glass. Distances are in the same model units
+// as the runners, not in projected pixels. +Z points towards the viewer.
+const glassLoc=uni('orbitGlass');
+let soleContact=null;
+const orbitFrame=(()=>{
+ const R=358,lat=.716*R,ring=sqrt(R*R-lat*lat),tilt=.113,home=-PI*.5;
+ const lap=ring*tau,span=482,travel=lap+span,entry=6.1,speed=travel/(25.2-2*entry);
+ const add=(a,b,f=1)=>a.map((n,i)=>n+b[i]*f),times=(a,s)=>a.map(n=>n*s),
+       unit=a=>times(a,1/(hypot(...a)||1)),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+       cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+       mix=(a,b,u)=>add(times(a,1-u),b,u),up=[0,1,0];
+ function onRing(s){
+  // From the rear midpoint, go left behind the globe, right across its face.
+  const a=home-s/ring,q=ring*sin(a);
+  return [ring*cos(a),lat*cos(tilt)-q*sin(tilt),lat*sin(tilt)+q*cos(tilt)]
  }
+ // Inbound and outbound cubics have the same endpoints and tangents as
+ // the track. Invert arc length once so curved sections don't stretch the team.
+ const start=onRing(0),T=unit(add(onRing(.1),onRing(-.1),-1));
+ function approach(out,extent){
+  const B=add(start,T,(out?.94:-.74)*R),C=times(out?[-min(1.85,extent*.65),1.12,-2.21]:[min(1.67,extent*.65),1.24,-1.95],R),
+        D=times(out?[-extent,.61,-3.64]:[extent,.72,-3.51],R);
+  const pts=[start],dist=[0];
+  for(let i=1;i<=360;i++){
+   const u=i/360,v=1-u,p=start.map((x,j)=>v*v*v*x+3*v*v*u*B[j]+3*v*u*u*C[j]+u*u*u*D[j]);
+   pts.push(p);dist.push(dist[i-1]+hypot(...add(p,pts[i-1],-1)))
+  }
+  return {length:dist[360],sample(d){
+   let a=0,b=360;
+   while(b-a>1){let m=(a+b)>>1;if(dist[m]<d)a=m;else b=m}
+   return mix(pts[a],pts[b],(d-dist[a])/(dist[b]-dist[a]))
+  }}
+ }
+ let inbound,outbound,screenKey;
+ const path=d=>d<0?inbound.sample(-d):d>lap?outbound.sample(d-lap):onRing(d);
+ // Hermite joins guarantee the same velocity at touchdown and lift-off.
+ function away(t,length){
+  const f=sat(t/entry);
+  return length*smooth(f)+speed*entry*f*(1-f)**2
+ }
+ function distance(t){
+  if(t<entry)return -away(entry-t,inbound.length);
+  if(t>25.2-entry)return travel+away(t-25.2+entry,outbound.length);
+  return (t-entry)*speed
+ }
+ return function orbitFrame(sec,age){
+  const rect=orb.getBoundingClientRect(),stagePose=new DOMMatrixReadOnly(getComputedStyle($('stage')).transform==='none'?undefined:getComputedStyle($('stage')).transform);
+  const diameter=rect.width/(abs(stagePose.a)+abs(stagePose.b));
+  const rx=rect.left+rect.width*.5-wd*.5+.043*diameter*stagePose.b;
+  const ry=ht*.5-rect.top-rect.height*.5+.043*diameter*stagePose.a;
+  const edge=diameter*.3975,radius=edge/sqrt(1+(edge/F)**2),sc=radius/R,center=[rx,ry,0];
+  if(screenKey!==wd+':'+ht){
+   screenKey=wd+':'+ht;
+   // The lead pair is already inside the right edge when summoned.
+   const extent=max(1.37,min(4.26,.408*wd*(1/radius+3.51/F)));
+   inbound=approach(false,extent);outbound=approach(true,extent)
+  }
+  const lead=distance(sec),opacity=smooth(sec/.92)*smooth((25.2-sec)/1.8);
+  const world=p=>add(center,p,sc);
+  function project(p){
+   const f=F/(F-p[2]);
+   return [wd*.5+rx+(p[0]-rx)*f,ht*.5-ry-(p[1]-ry)*f]
+  }
+  const visible=p=>{
+   const d=[p[0]-rx,p[1]-ry,p[2]-F],u=sat(-F*d[2]/dot(d,d));
+   return hypot(d[0]*u,d[1]*u,F+d[2]*u)>=radius-.4
+  };
+  function spot(p,w,a,color){
+   if(!visible(p))return;
+   const [x,y]=project(p);
+   lightSpot(x,y,w*sc*F/(F-p[2]),a,color)
+  }
+  function mark(P,T,w,strength){
+   if(P[2]<radius**2/F)return;
+   const [x,y]=project(P),[a,b]=project(add(P,T,sc*6));
+   h.save();h.translate(x,y);h.rotate(Math.atan2(b-y,a-x));
+   h.scale(sc*F/(F-P[2]),sc*F/(F-P[2]));
+   h.fillStyle='rgba(20,25,40,'+.54*strength+')';
+   h.beginPath();h.ellipse(0,0,w,1.95,0,0,tau);h.fill();
+   h.fillStyle='rgba(254,231,184,'+.77*strength+')';
+   h.beginPath();h.ellipse(0,1.3,w*.73,.57,0,0,tau);h.fill();h.restore()
+  }
+  h.globalAlpha=opacity;
+  // Each pair shares a station. Lateral separation is across the glass,
+  // not in camera space. The carriage and both rails bank into the curve.
+  const stations=[];
+  function mount(d,lane,id,phase=0){
+   const sled=id<0,localScale=sled?1:1-.021*(id%3);
+   const p=path(d),X=unit(add(path(d+1),path(d-1),-1));
+   const airborne=smooth(max(-d,d-lap)/195);
+   const N=unit(mix(unit(p),up,airborne)),W=unit(cross(X,N));
+   const railShift=add(p,W,lane);
+   const radial=unit(railShift);
+   const sole=mix(times(radial,R),railShift,airborne);
+   const outward=unit(mix(radial,up,airborne));
+   const Z=unit(cross(X,unit(mix(outward,up,sled?.04:.41)))),Y=cross(Z,X);
+   const pulse=recoil(sled?.39:(2-Math.floor(id/2))*.124);
+   const jump=(sled?35:62)*max(0,pulse);
+   const bounce=sled?airborne*2.7*sin(age*3.1):1.6*sin(phase-.4)+.94*sin(2*phase-.2);
+   const base=add(sole,Y,localScale*((sled?51.2:48.6)+bounce)+jump);
+   const pos=world(base),s=sc*localScale;
+   const wave=(sled?.112:.138)*pulse;
+   stations.push(pos);
+   M=[X[0]*s,Y[0]*s,Z[0]*s,pos[0], X[1]*s,Y[1]*s,Z[1]*s,pos[1], X[2]*s,Y[2]*s,Z[2]*s,pos[2]];
+   if(wave)M=mult(M,pose(0,0,0,wave));
+   if(sled){
+    if(airborne<1)for(const k of sides)mark(at(0,-51,k*32),X,25,(1-airborne)*sat(1-jump/6));
+    return
+   }
+   // The foot is planted only on its power stroke. Intersect the actual
+   // leg ray with the surface before the knee / hock solver runs.
+   soleContact=(hoof,q)=>{
+    const u=(q/tau%1+1)%1;
+    const planted=smooth((u>.8?u-1+.11:u+.11)/.14)*(1-smooth((u-.279)/.134));
+    const weight=planted*(1-airborne);
+    if(!weight)return;
+    const seed=add(add(base,X,hoof[0]*localScale),Z,hoof[2]*localScale);
+    const y=dot(seed,Y),disc=R*R-dot(seed,seed)+y*y;
+    if(disc<=0)return;
+    const ground=(sqrt(disc)-y)/localScale;
+    const target=ground+4.25+jump/localScale;
+    hoof[1]+=weight*(target-hoof[1]);
+    if(jump<4)mark(at(hoof[0],ground+.42,hoof[2]),X,4.7,weight*(1-jump/4))
+   }
+  }
+  mount(lead-span,0,-1);
+  const couplings=[at(79,2,-33),at(79,2,33)];
+  const {hands,lamp}=coach(age,recoil(.39));
+  let previous=hands,trace=couplings;
+  for(let pair=0;pair<3;pair++){
+   const bits=[],hitch=[];
+   for(let j=0;j<2;j++){
+    const sign=j?1:-1,id=2*pair+j,d=lead-(2-pair)*146-sign*13;
+    const p=age*(speed*tau/141+.084*sin(id*4.12))+[0,2.45,1.33,4.76,3.8,1.72][id];
+    mount(d,sign*(29+pair*1.5),id,p);
+    bits.push(stag(p,id,age,recoil((2-pair)*.124))[j]);hitch.push(at(-8,4,sign*12));
+    soleContact=null
+   }
+   M=I;
+   for(let j=0;j<2;j++){
+    function connect(A,B,sag,r,color){
+     const n=unit(add(mix(A,B,.5),center,-1)),distance=hypot(...add(A,B,-1))/sc;
+     const point=f=>add(add(mix(A,B,f),n,sc*min(21,distance**2/(6*R))),up,-sc*sag);
+     curve(color,r*sc,A,point(.31),point(.69),B,12)
+    }
+    connect(previous[j],bits[j],12+2*sin(4*age+pair+j),.87,'a76b3ek');
+    connect(trace[j],hitch[j],6+sin(4*age+j),1.23,'70412dk')
+   }
+   previous=bits;trace=hitch
+  }
+  const mid=mix(stations[0],mix(stations[5],stations[6],.5),.5);
+  gl.uniform4f(glassLoc,rx,ry,radius,mid[2]);gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);
+  renderLit(mid[0],mid[1],sc);
+  spot(lamp,64,.55+.07*sin(age*12),'255,167,62');
+  const foot=world(times(unit(add(lamp,center,-1)),R+.7));
+  spot(foot,47,.27*sat(1-abs(hypot(...add(lamp,center,-1))-radius)/(145*sc)),'255,193,101');
+  // Fine glints follow the runner track, fading in place as the sled passes.
+  for(let j=0;j<28;j++){
+   const d=lead-span-j*6.6;
+   if(d<0||d>lap)continue;
+   const p=onRing(d),z=unit(cross(add(onRing(d+.2),onRing(d-.2),-1),p));
+   for(const k of sides){
+    const q=world(times(unit(add(p,z,k*32)),R+1.1));
+    if(q[2]<radius**2/F)continue;
+    const [x,y]=project(q);h.fillStyle='rgba(246,227,174,'+(.35*(1-j/28))+')';
+    h.beginPath();h.arc(x,y,max(.39,sc*(1-j/28)),0,tau);h.fill()
+   }
+  }
+  const stereo=project(lamp)[0]/wd*2-1;
+  if(!paused)audio?.music(stereo*1.3,opacity*(visible(lamp)?.8:.29),lead-span>lap*.32,sec)
+ }
+})();
+
+$('stage').addEventListener('globeshake',()=>{
+ if(reduced.matches)return;
+ if(rest)restart();
+ while(impulses.length&&time-impulses[0]>2.5)impulses.shift();
+ if(!impulses.length||time-impulses[impulses.length-1]>.19)impulses.push(time);
+ wake()
 });
 document.addEventListener('visibilitychange',()=>{
 

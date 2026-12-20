@@ -48,6 +48,23 @@
     }
   }
 
+  // Overlap two copies with an equal-power crossfade to span the full orbit.
+  let longBells;
+  function bellTrack(){
+    if (longBells) return longBells;
+    const source = decoded.bells, rate = source.sampleRate;
+    const n = source.length, overlap = Math.round(1.15 * rate);
+    const out = ac.createBuffer(1, n * 2 - overlap, rate);
+    const samples = source.getChannelData(0), target = out.getChannelData(0);
+    target.set(samples);
+    for (let i=0; i<overlap; i++) {
+      const t = Math.PI * .5 * i / overlap, j = n - overlap + i;
+      target[j] = target[j] * Math.cos(t) + samples[i] * Math.sin(t);
+    }
+    target.set(samples.subarray(overlap), n);
+    return longBells = out;
+  }
+
   function play(buffer, output, level, offset = 0) {
     if (!buffer || offset >= buffer.duration) return null;
     const source = ac.createBufferSource(), gain = ac.createGain();
@@ -93,8 +110,8 @@
     const now = ac.currentTime;
     pan.pan?.setTargetAtTime(Math.max(-.92, Math.min(.92, x)), now, .08);
     mix.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), now, .08);
-    if (!bells && decoded.bells) bells = play(decoded.bells, pan, .37, seconds);
-    if (speak && call && !heard && decoded.voice && seconds < 12.35) {
+    if (!bells && decoded.bells) bells = play(bellTrack(), pan, .37, seconds);
+    if (speak && call && !heard && decoded.voice && seconds < 21) {
       firstCall = false;
       heard = true;
       voice = play(decoded.voice, pan, .69);

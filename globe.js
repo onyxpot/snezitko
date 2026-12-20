@@ -200,7 +200,10 @@ flakesButton.onclick=()=>{
  flakesButton.setAttribute('aria-pressed',String(fall));
  flakesButton.title=fall?'Zastavit sněžení':'Zatřást a spustit sněžení';
  clearing=fall?null:0;
- if(!fall)return;
+ if(fall)stirGlobe();
+};
+function stirGlobe(){
+ stage.dispatchEvent(new Event('globeshake'));
  stirAge=0;
  tossSnow();
  snow.hidden=false;
@@ -215,7 +218,24 @@ const metric=()=>{
  const [a,b=a]=pointers.values();
  return [(a.x+b.x)/2,Math.hypot(a.x-b.x,a.y-b.y)];
 };
+// A deliberate back-and-forth shake is three quick alternating strokes.
+let stroke=null;
+function shakeGesture(x,now){
+ if(!stroke||reduced)return;
+ const length=clamp(orb.offsetWidth*.083,28,64);
+ if(now-stroke.since>830)stroke={x,since:now,sign:0,count:0};
+ const dx=x-stroke.x;
+ if(Math.sign(dx)===stroke.sign){stroke.x=x;return}
+ if(Math.abs(dx)<length)return;
+ stroke.x=x;stroke.sign=Math.sign(dx);
+ if(++stroke.count<3)return;
+ stroke=null;
+ if(fall)stirGlobe();else flakesButton.click()
+}
 stage.onpointerdown=e=>{
+ const bounds=orb.getBoundingClientRect();
+ const inside=Math.hypot(e.clientX-bounds.left-.5*bounds.width,e.clientY-bounds.top-.457*bounds.height)<.4*bounds.width;
+ stroke=(!pointers.size&&inside)?{x:e.clientX,since:e.timeStamp,sign:0,count:0}:null;
  stopSpin();lastMove=e.timeStamp;
  stage.setPointerCapture(e.pointerId);
  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});dirty=true;
@@ -228,6 +248,7 @@ stage.onpointermove=e=>{
  if(pointers.size>1){
    if(d>2&&r>2)magnify(zoom*r/d);
  }else{
+   shakeGesture(u,e.timeStamp);
    const da=-(u-x)*210/(orb.offsetWidth*zoom);
    const ms=Math.max(4,e.timeStamp-lastMove);
    lastMove=e.timeStamp;
