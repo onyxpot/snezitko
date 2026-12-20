@@ -295,6 +295,12 @@ void main(){
     float path=length(vec3(P.xy-orbitGlass.xy,P.z))/radius;
     transmission=(.88-.105*chord)*(.40+.60*smoothstep(.0,.45,chord))*(1.-.98*sheen);
     transmission*=1.-.14*smoothstep(1.,2.8,path);
+    // Let the amber panes retain their warmth behind clear glass. The
+    // building guard above still masks them before this pass.
+    if(round(paint.a)==7.){
+     float pane=(.72+.095*smoothstep(.04,.55,chord))*(1.-.98*sheen);
+     transmission=mix(1.,pane,smoothstep(0.,.068,inside));
+    }
     if(transmission<.023)discard;
    }else if(length(vec3(P.xy-orbitGlass.xy,P.z))<radius)discard;
   }
@@ -368,7 +374,7 @@ void main(){
   coverage*=.79*(1.-.74*smoothstep(.35,1.,abs(Q.y)))*(1.-smoothstep(.59,1.,Q.x));
   color=mix(color,albedo*vec3(.76,.79,.83),.35*fur);
  }
- if(chord>0.)color=mix(color,color*vec3(.81,.93,1.)+vec3(.022,.036,.059),chord);
+ if(chord>0.)color=mix(color,color*vec3(.81,.93,1.)+vec3(.022,.036,.059),chord*(1.-.76*glass));
  frag=vec4(pow(clamp(color,0.,1.),vec3(.45455))*coverage,coverage);
 }
 
@@ -574,6 +580,7 @@ const wash=(()=>{
  flat in float kind;
  uniform vec3 eye;
  uniform highp sampler2DShadow canopy;
+ uniform vec4 glassBounce; uniform vec2 arrival;
  out vec4 result;
  const vec2 disk[12]=vec2[](vec2(.08,.14),vec2(-.34,.08),vec2(.25,-.36),vec2(.29,.44),
   vec2(-.56,-.27),vec2(.64,-.08),vec2(-.3,.63),vec2(-.18,-.76),vec2(.68,.53),
@@ -613,7 +620,22 @@ const wash=(()=>{
   float cone=smoothstep(.02,.53,wi.z);
   float energy=cone*(.273+.727*max(0.,wi.z))*1.01/(.374+dot(L,L));
   float direct=min(1.,energy*diffuse*(1.+.47*ground+.42*tree));
-  result=vec4(direct*visible,direct,kind*.1,1.);
+  // A small secondary source on the shell. Its diffuse component falls
+  // off with distance on both legs. Deep shadows receive little spill.
+  vec3 fromPane=glassBounce.xyz-site;
+  vec3 dir=normalize(fromPane);
+  float facing=mix(.28+.72*max(0.,dot(normal,dir)),.64,tree);
+  float scattered=glassBounce.w*facing*smoothstep(.05,.52,dir.z)
+                 /(.59+dot(fromPane,fromPane));
+  // A broad fill from the illuminated hemisphere, sampled in bank
+  // coordinates. Retain the cool contact shadows and snow texture.
+  float skyFacing=clamp(.53+.37*normal.z+.19*dot(normal,dir),.16,1.);
+  float spread=1./(1.+.39*dot(fromPane,fromPane));
+  float ambient=.265*arrival.y*spread*mix(skyFacing,.74,tree);
+  direct*=arrival.x;
+  float spill=scattered*(.06+.94*visible)+ambient*(.37+.63*visible);
+  scattered+=ambient;
+  result=vec4(min(1.,direct*visible+spill),min(1.,direct+scattered),kind*.1,1.);
  }`);
  const compose=vecProgram(`
  uniform mat2 map;
@@ -664,7 +686,8 @@ const wash=(()=>{
    vec3 target=base+(1.-base)*warm*(.46+.47*snow+.07*tree);
    target.b*=1.-.18*snow;
    target.g*=1.-.038*snow;
-   float weight=min(.73,1.-exp(-1.708*influence));
+   float weight=min(.756,1.-exp(-1.708*influence));
+   weight*=1.-.085*smoothstep(.79,.95,lum);
    result=vec4(target*weight,weight);
  }`);
  const setup=(w,h,unit,lightPass)=>{
@@ -711,7 +734,11 @@ const wash=(()=>{
   const a=pose.a,b=pose.b;
   const dx=(pos[0]-rx)/dia,dy=(pos[1]-ry)/dia;
   const x=a*dx-b*dy,y=b*dx+a*dy,z=pos[2]/dia;
-  const gain=(1-smooth((hypot(x,y,z)-.562)/.483))*(1+.019*sin(age*7.19)+.011*sin(age*4.21));
+  const directRange=1-smooth((hypot(x,y,z)-.562)/.483);
+  const distanceToGlass=max(0,hypot(x,y,z)*hypot(1,.39696*dia/F)/.39696-1);
+  const fill=(1-smooth((distanceToGlass-.14)/3.96))/(1+.11*distanceToGlass**2);
+  const envelope=max(fill,directRange);
+  const gain=envelope*(1+.019*sin(age*7.19)+.011*sin(age*4.21));
   if(gain<.002||!townReady()||typeof bankHeight==='undefined')return;
   if(!terrain)buildScene();
   // Undo the orbit's off-axis projection. Reproject at Bank.raw's camera
@@ -722,6 +749,9 @@ const wash=(()=>{
   const Y=.965926*d-.258819*V,Z=.258819*d+.965926*V-.105;
   const [ca,sa]=bankAxes();
   const source=[ca*X-sa*Y,sa*X+ca*Y,Z];
+  const gap=max(0,hypot(x,y,z)/sourceRadius-1);
+  const reach=fill/(1+gap*gap*1.65);
+  const shell=norm([source[0],source[1],source[2]+.105]);
   const forward=norm([-source[0],-source[1],-.115-Z]);
   const right=norm(cross(forward,[0,1,0])),up=cross(right,forward);
   const basis=[0,1,2].flatMap(i=>[right[i],up[i],forward[i]]);
@@ -734,6 +764,8 @@ const wash=(()=>{
    gl.viewport(0,0,caster?shadeSize:mapW,caster?shadeSize:mapH);
    if(!caster){
     gl.uniform2f(prog.u('axes'),ca,sa);
+    gl.uniform2f(prog.u('arrival'),directRange/envelope,fill/envelope);
+    gl.uniform4f(prog.u('glassBounce'),shell[0],shell[1],shell[2]-.105,.183*reach/envelope);
     gl.uniform3f(prog.u('eye'),-sa*3.3421,ca*3.3421,.7905)
    }
    gl.clear(caster?gl.DEPTH_BUFFER_BIT:gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);
@@ -749,7 +781,163 @@ const wash=(()=>{
  }
 })();
 
-function renderLit(x,y,sc,mirror=false){
+// Project the centre and the swinging lamp axis with the same four-surface
+// refraction as the model. The projected air is behind all opaque metal.
+function lampImage(p,centre,R){
+ const k=R/F, z=p[2]/R, f=1/(1-z*k);
+ const x=(p[0]-centre[0])*f,y=(p[1]-centre[1])*f;
+ const d=(x*x+y*y)/(R*R),b=d/(1+k*k*d);
+ let u=0;
+ if(z<k&&b<1){
+  const m=.997;
+  for(let j=0;j<4;j++){
+   const q=b*(1-u)**2/(1-k*k*b*(2-u)*u);
+   const dev=.012/m*(1/sqrt(max(.0001,m*m-q))-1/sqrt(2.25*m*m-q));
+   const a=max(0,k*q-z)*dev*f/sqrt(1-k*k*q);
+   u=(j?.5*u:0)+(j?.5:1)*a/(1+a)
+  }
+  u*=smooth((1-b)/.063)
+ }
+ return [centre[0]+x*(1-u),centre[1]+y*(1-u)]
+}
+const airGlow=(()=>{
+ const p=gl.createProgram();
+ function compile(type,src){
+  const s=gl.createShader(type);
+  gl.shaderSource(s,'#version 300 es\nprecision highp float;\n'+src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+  gl.attachShader(p,s);gl.deleteShader(s)
+ }
+ compile(gl.VERTEX_SHADER,`
+ uniform vec3 screen;
+ uniform vec4 source;
+ uniform vec2 axis;
+ out vec2 local,point;
+ void main(){
+  local=2.*vec2(gl_VertexID&1,gl_VertexID>>1)-1.;
+  point=source.xy+mat2(axis,vec2(-axis.y,axis.x))*local*source.z;
+  gl_Position=vec4(point*2./screen.xy,0.,1.);
+ }`);
+ compile(gl.FRAGMENT_SHADER,`
+ uniform vec3 screen;
+ uniform vec4 source,orb;
+ uniform vec3 pose;
+ uniform vec2 axis;
+ uniform sampler2D plate;
+ uniform highp sampler2D depth;
+ uniform vec4 energy, emitter;
+ in vec2 local,point;
+ out vec4 glow;
+ float openSky(vec2 st){
+  if(st.y>=1.||pose.z<.5&&st.y>.456)return 0.;
+  float flank=abs(st.x-.5);
+  float luminance=dot(texture(plate,st).rgb,vec3(.25,.62,.13));
+  if(flank<.215&&st.y>.456){
+   float a=texture(plate,st-vec2(0.,.012)).g;
+   float b=texture(plate,st+vec2(0.,.012)).g;
+   float support=min(max(a,texture(plate,st-vec2(0.,.024)).g),max(b,texture(plate,st+vec2(0.,.024)).g));
+   float wall=max(luminance,support*.83);
+   if(flank<.15&&st.y<.696&&wall>.218)return 0.;
+   if(st.y>=.636&&(wall>.222||max(a,texture(plate,st-vec2(0.,.058)).g)>.37||(st.y>.786&&flank<.154)))return 0.;
+  }
+  return 1.-smoothstep(.48,.91,luminance);
+ }
+ vec2 plateUV(vec2 xy){
+  return (vec2(.5,.4576)+mat2(pose.x,-pose.y,pose.y,pose.x)*vec2(xy.x,-xy.y))*vec2(1.,2.);
+ }
+ float aperture(vec2 pos){
+   vec2 uv=pos/screen.xy+.5;
+   float a=2.*texture(depth,uv).r-1.;
+   float z=-a*screen.z/(.36-a);
+   float solid=a>.999?1.:1.-smoothstep(energy.z*10.,energy.z*25.,z-source.w);
+   vec2 q=pos-orb.xy;
+   return solid*mix(1.,openSky(plateUV(q)),energy.y*(1.-smoothstep(-2.,2.,length(q)-orb.z)));
+ }
+ void main(){
+  vec2 hit=point-orb.xy;
+  float edge=length(hit)-orb.z;
+  if(emitter.w>0.){
+   // Intersect the actual screen ray with both sides of the hollow globe.
+   // Grazing rays see a wider patch, never a sprite pasted over the town.
+   vec3 eye=vec3(0.,0.,screen.z/orb.w);
+   vec3 dir=normalize(vec3(hit,-screen.z));
+   float nearRay=-dot(dir,eye);
+   float discr=1.-dot(eye,eye)+nearRay*nearRay;
+   if(discr<=0.)discard;
+   vec2 st=plateUV(hit);
+   if(st.y>.925)discard;
+   vec3 plateCol=texture(plate,st).rgb;
+   float mask=openSky(st)*(1.-smoothstep(.76,.91,st.y));
+   float mu=sqrt(discr);
+   vec3 front=eye+dir*(nearRay-mu),back=eye+dir*(nearRay+mu);
+   vec3 normal=normalize(emitter.xyz);
+   float f=max(0.,2.-2.*dot(front,normal)),b=max(0.,2.-2.*dot(back,normal));
+   float width=.022+.068*min(1.,length(emitter.xyz)-1.);
+   float scatter=exp(-f/width)+.77*exp(-b/width);
+   float tail=exp(-f/(width*4.))+.72*exp(-b/(width*4.));
+   float intensity=(1.-smoothstep(.76,1.,dot(local,local)))*emitter.w*(.68*scatter+.28*tail)*mask*smoothstep(.0,.152,mu);
+   vec3 color=plateCol+(1.-plateCol)*vec3(1.,.52,.127);
+   glow=vec4(color*intensity,intensity);return;
+  }
+  float behind=energy.y*(1.-smoothstep(-.044,.044,edge/orb.z));
+  float transmit=mix(1.,openSky(plateUV(hit)),behind);
+  if(transmit<.001)discard;
+  // Sample the projected opening, not one binary visibility ray.
+  vec2 a=axis*energy.z*energy.w;
+  vec2 b=vec2(-a.y,a.x);
+  float facing=(2.*aperture(source.xy)+aperture(source.xy+a)+aperture(source.xy-a)
+   +aperture(source.xy+b)+aperture(source.xy-b))/6.;
+  float rim=exp(-pow(abs(edge)/(.057*orb.z),2.))*energy.y;
+  vec2 q=local*vec2(1.24,1.);
+  float r2=dot(q,q);
+  float inner=exp(-r2*32.);
+  float outer=exp(-r2*6.4/(1.+.45*behind+.32*rim));
+  float strength=energy.x*facing*transmit*(1.-.19*behind-.14*rim);
+  float a0=(.58*inner+.43*outer)*(1.-smoothstep(.74,1.,r2))*strength;
+  vec3 honey=mix(vec3(1.,.51,.125),vec3(1.,.815,.418),inner);
+  glow=vec4(honey*a0,a0);
+ }`);
+ gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+ const u=Object.fromEntries(['screen','source','axis','orb','pose','energy','emitter','plate','depth'].map(k=>[k,gl.getUniformLocation(p,k)]));
+ gl.useProgram(p);gl.uniform1i(u.plate,2);gl.uniform1i(u.depth,1);gl.useProgram(program);
+ return ([lights,centre,R,edge,pose,dia,t])=>{
+  gl.useProgram(p);gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform3f(u.screen,wd,ht,F);
+  gl.uniform4f(u.orb,...centre,edge,R);
+  gl.uniform3f(u.pose,pose.a/dia,pose.b/dia,plateStamp&&!plateBlocked?1:0);
+  for(const [i,light] of lights.entries()){
+   const aft=i===2,up=paneUp[i],s=hypot(...up),dz=F-light[2];
+   const [x,y]=lampImage(light,centre,R);
+   const [ex,ey]=lampImage(light.map((v,k)=>v+up[k]),centre,R);
+   const a=Math.atan2(ey-y,ex-x);
+   const look=[centre[0]-light[0],centre[1]-light[1],dz];
+   const cap=1-.64*smooth((abs(look[0]*up[0]+look[1]*up[1]+look[2]*up[2])/(s*hypot(...look))-.46)/.49);
+   const behind=smooth(.5+(R*R/F-light[2])/(.21*R));
+   const breath=1+.032*sin(6.7*t+i*1.7)+.018*sin(10.43*t+.8*i);
+   const width=(aft?62:46)*s*F/dz;
+   const vector=[light[0]-centre[0],light[1]-centre[1],light[2]].map(v=>v/R);
+   const length=hypot(...vector),gap=max(0,length-1);
+   const reach=1-smooth((gap-.12)/3.18);
+   if(reach>0){
+    const perspective=R/(length-R*vector[2]/F);
+    const strength=(aft?.244:.092)*breath*reach/(1+gap*gap*1.48);
+    gl.uniform4f(u.emitter,...vector,strength);
+    gl.uniform4f(u.source,vector[0]*perspective+centre[0],vector[1]*perspective+centre[1],edge*(.68+.46*min(1,gap)),light[2]);
+    gl.uniform2f(u.axis,1,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)
+   }
+   gl.uniform4f(u.emitter,0,0,0,0);
+   gl.uniform4f(u.source,x,y,width,light[2]);
+   gl.uniform2f(u.axis,cos(a),sin(a));
+   gl.uniform4f(u.energy,(aft?.72:.52)*cap*breath,behind,s,aft?5.2:3.3);
+   gl.drawArrays(gl.TRIANGLE_STRIP,0,4)
+  }
+  gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.useProgram(program)
+ }
+})();
+
+function renderLit(x,y,sc,mirror=false,lamps=null){
  gl.uniform3f(uOrigin,x,y,sc);
  gl.uniform1f(uSpan,410);
  gl.uniform2f(uViewport,cv.width,cv.height);
@@ -771,6 +959,7 @@ function renderLit(x,y,sc,mirror=false){
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  gl.bindTexture(gl.TEXTURE_2D,map);
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,occ);
+ if(lamps)airGlow(lamps);
  if(mirror){
   gl.uniform1i(mirrorFlag,1);
   // Only solid silhouettes and articulated limbs. Skip fibers and tiny fittings.
@@ -1452,18 +1641,6 @@ function sideCarving(sign){
 // The translucent air sits on the existing layer underneath the opaque
 // model. Orient it to the projected cage and fade under the broad caps.
 const paneUp=[];
-function paneAir(index,p,project,eye,amount){
- const up=paneUp[index],aft=index===2;
- const [x,y]=project(p),[u,v]=project([p[0]+up[0],p[1]+up[1],p[2]+up[2]]);
- const dx=eye[0]-p[0],dy=eye[1]-p[1],dz=F-p[2];
- const scale=hypot(...up),cosine=abs(dx*up[0]+dy*up[1]+dz*up[2])/(scale*hypot(dx,dy,dz));
- const open=1.-smooth((cosine-.42)/.45);
- if(open<=0)return;
- const spread=(aft?52:42)*scale*F/dz;
- h.save();h.translate(x,y);h.rotate(Math.atan2(v-y,u-x));h.scale(.68,1);
- lightSpot(0,0,spread,amount*open,'255,167,67');
- h.restore()
-}
 const paneLoc=[0,1,2].map(i=>uni('toPane['+i+']'));
 const uOtherBow=uni('otherBow'),uCoachAxes=uni('toCoach'),uCoachOrigin=uni('coachOrigin');
 // Upload the inverse of the current rigid pose, including its uniform scale.
@@ -2368,15 +2545,9 @@ const orbitFrame=(()=>{
   const horizon=radius*radius/F;
   refreshPlate(stagePose,diameter);
   wash(rearLamp,stagePose,diameter,rx,ry,age);
-  renderLit(mid[0],mid[1],sc,stations.some(p=>p[2]>horizon-85*sc));
-  // The canvas stays behind opaque brass. Use each pane's projected centre.
-  for(const [i,light] of [lamp,starboard,rearLamp].entries()){
-   const [px,py]=project(light);
-   const rim=hypot(px-wd*.5-rx,py-ht*.5+ry)-edge;
-   const clearGlass=max(smooth((light[2]-radius*radius/F)/(72*sc)),smooth(rim/(36*sc)));
-   const aft=light===rearLamp;
-   if(clearGlass>0&&visible(light))paneAir(i,light,project,[rx,ry],(aft?.62:.49+.034*sin(age*12))*clearGlass)
-  }
+  const opticalCentre=[rx-.0006*diameter*stagePose.b,ry-.0006*diameter*stagePose.a];
+  renderLit(mid[0],mid[1],sc,stations.some(p=>p[2]>horizon-85*sc),
+    [[lamp,starboard,rearLamp],opticalCentre,opticalRadius,opticalEdge,stagePose,diameter,age]);
   const foot=world(times(unit(add(lamp,center,-1)),R+.7));
   spot(foot,47,.27*sat(1-abs(hypot(...add(lamp,center,-1))-radius)/(145*sc)),'255,193,101');
   // Fine glints follow the runner track, fading in place as the sled passes.
