@@ -1532,6 +1532,13 @@ const orbitFrame=(()=>{
   // The driver can be nearly stationary in projection while a pair
   // is already broadside. Limit the fastest station, not just the sled.
   const projected=new Float64Array(grid.length);
+  // Match the straight fly-by's 1.391 viewport traverse over 21.6 s
+  // with 3.45 s of easing. The sleigh trails its growing formation.
+  // Limit model lengths per second as well as pixels on wide displays.
+  const sc=k*F,portrait=wd<ht*.86;
+  const flyBy=(portrait?1.57:1.391)*wd/(21.6-3.45);
+  const carriage=min(.91*flyBy/sc,.78*ref);
+  const wide=smooth((wd/ht-1.6)/1.08);
   for(const offset of [0,span-292,span-146,span]){
    let x,y;
    for(let i=0;i<grid.length;i++){
@@ -1540,7 +1547,21 @@ const orbitFrame=(()=>{
      const ds=grid[i]-grid[i-1];
      const onGlass=smooth((grid[i]+offset+135)/168)*(1-smooth((grid[i]+offset-lap+32)/170));
      const weight=offset?.73+.27*onGlass:1;
-     projected[i]=max(projected[i],hypot(a-x,b-y)*weight/ds)
+     const slope=hypot(a-x,b-y)/ds;
+     projected[i]=max(projected[i],slope*weight);
+     if(grid[i]<0&&(offset===0||offset===span)){
+      // Ease in the first pair from outside the edge. The distance-based
+      // ramp survives resize and recalls without a second launch clock.
+      const entered=.5-a*sc/wd;
+      const ramp=smooth((entered+.018)/.164);
+      const perspective=sqrt(1/(.735*(1-k*p[2])));
+      const limit=offset?carriage*(.61+.47*wide+(.63-.39*wide)*ramp)
+                        :carriage*perspective;
+      // Relinquish control progressively as the team settles on the ring.
+      const blend=smooth(-grid[i]/span);
+      const guided=slope*ref/limit;
+      projected[i]+=blend*max(0,guided-projected[i])
+     }
     }
     x=a;y=b
    }
