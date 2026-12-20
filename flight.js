@@ -33,12 +33,27 @@ out vec4 paint;
 void main(){
  vec3 q=p;
  float d=mix(taper.x,taper.y,p.y*.5+.5);
- q.xz*=d;
+ vec3 nn=n;
+ if(tint.a==11.){
+  vec2 delta=vec2((abs(p.z)-8.1)/4.3,(p.y-1.3)/3.2);
+  float pad=exp(-dot(delta,delta))*smoothstep(3.,11.,p.x);
+  float lift=pad*taper.y;
+  q.xy+=vec2(1.08,1.17)*lift;
+  nn.yz+=vec2(delta.y,delta.x*sign(p.z))*.46*lift;
+ }else if(tint.a==12.){
+  float forearm=smoothstep(-5.,13.,p.x-(p.y-23.)*.41);
+  float bend=taper.y*forearm;
+  mat2 rotate=mat2(cos(bend),sin(bend),-sin(bend),cos(bend));
+  q.xy=vec2(8.,20.)+rotate*(p.xy-vec2(8.,20.));
+  nn.xy=rotate*nn.xy;
+ }else{
+  q.xz*=d;
+  nn.y+=(taper.x-taper.y)*.5*dot(p.xz,n.xz);
+ }
  vec4 v=vec4(q,1.);
  P=vec3(dot(a,v),dot(b,v),dot(c,v));
  mat3 m=transpose(mat3(a.xyz,b.xyz,c.xyz));
- vec3 nn=n;
- nn.y+=(taper.x-taper.y)*.5*dot(p.xz,n.xz);
+
  N=normalize(m*(nn/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
  if(taper.x<0.){
   float t=p.y,u=1.-t;
@@ -51,6 +66,10 @@ void main(){
  }
 
  paint=tint;
+ if(tint.a==11.){
+  float flush=exp(-pow(abs(abs(p.z)-8.5)*.24,2.)-pow(abs(p.y-1.6)*.28,2.))*smoothstep(3.,10.,p.x);
+  paint=vec4(mix(tint.rgb,vec3(.91,.466,.37),flush*(.5+.24*taper.y)),10.);
+ }else if(tint.a==12.)paint.a=4.;
  Q=taper.x<0.?vec3(p.y,p.x,-9999.):q*vec3(length(m[0]),length(m[1]),length(m[2]))/origin.z;
  vec3 L=normalize(vec3(-.46,1.,.58)),X=normalize(cross(vec3(0.,1.,0.),L)),Y=cross(L,X);
  vec3 r=(P-vec3(origin.xy,orbitGlass.w))/origin.z;
@@ -273,7 +292,7 @@ function emit(type,m,color,r0=1,r1=1){
  const a=type.data;let k=type.k; if(k+18>a.length)throw Error("Instance capacity "+a.length);
  a.set(m,k);k+=12;
  let rgba=shades.get(color);
- if(!rgba){let n=parseInt(color.slice(0,6),16);rgba=[(n>>16)/255,(n>>8&255)/255,(n&255)/255,color[6]==='m'?1:color[6]==='l'?2:color[6]==='f'?3:color[6]==='c'?4:color[6]==='w'?5:color[6]==='k'?6:color[6]==='g'?7:color[6]==='s'?8:color[6]==='e'?9:color[6]==='p'?10:0];shades.set(color,rgba)}
+ if(!rgba){let n=parseInt(color.slice(0,6),16);rgba=[(n>>16)/255,(n>>8&255)/255,(n&255)/255,color[6]==='m'?1:color[6]==='l'?2:color[6]==='f'?3:color[6]==='c'?4:color[6]==='w'?5:color[6]==='k'?6:color[6]==='g'?7:color[6]==='s'?8:color[6]==='e'?9:color[6]==='p'?10:color[6]==='a'?11:color[6]==='r'?12:0];shades.set(color,rgba)}
  a.set(rgba,k);a[k+4]=r0;a[k+5]=r1;type.k=k+6
 }
 function solid(type,color,x,y,z,w,h,d,r=0,a=0,b=0){
@@ -351,6 +370,40 @@ function parcel(x,y,z,w,h,d,color,angle){
  for(const k of sides)curve(bright,.98,[0,h,0],[k*13,h+3,-2],[k*8,h+13,3],[0,h,0],8);
  pop()
 }
+// The reins are timed from a single gesture, with each successive pair
+// receiving the tension after the wave has crossed the preceding segment.
+let cueStart=-10,strokeAge=10,glance=0,lookDown=0,joy=0,nextCue=0,played=false,paceClock=0,lastSec=0;
+function resetDriver(){
+ cueStart=-10;strokeAge=10;nextCue=0;played=false;paceClock=lastSec=0;
+ glance=lookDown=0
+}
+function drive(t,mark){
+ if(mark>nextCue&&t-cueStart>3.18){
+  nextCue=mark;
+  if(!paused){cueStart=t;played=false}
+ }
+ strokeAge=t-cueStart;
+ joy=.51+.116*sin(t*1.41)+.31*smooth(strokeAge/.42)*gaussian(strokeAge-.8,.57)+.1*sin(t*2.7+.3);
+}
+function reinSound(x,power,listen=false){
+ if(!played&&strokeAge>=.376&&!paused){
+  played=true;
+  if(strokeAge<.69)audio?.swish(x,power,listen)
+ }
+}
+function guideTime(t){
+ const dt=t-lastSec;lastSec=t;
+ const pulse=sin(PI*sat((strokeAge-1.23)/1.93))**2;
+ paceClock+=dt*(1+.02*pulse);
+ return paceClock
+}
+function armMotion(side){
+ const u=strokeAge-(side>0?.057:0);
+ const lift=smooth(u/.36)*(1-smooth((u-.36)/.3));
+ const release=smooth((u-.42)/.26)*(1-smooth((u-.68)/.54));
+ const wrist=.27*gaussian(u-.4,.14)-.32*gaussian(u-.69,.16);
+ return [lift,release,wrist]
+}
 // Torso, turned head, gathered sleeves and trailing hat, lofted across measured sections.
 const parka=loft([[-11,1,0,9,10],[-5,2,0,32,28],[3,3,0,34,29],[12,4,0,32,28],[15,5,0,30,27],[21,4,0,31,27],[31,3,0,30,25],[44,1,0,25,24],[53,-2,0,21,24],[59,-1,0,13,16],[62,0,0,4,6]],true,15,.026,64);
 // Cranial profile with relief around the orbits, malar pads, nasal bridge and alae.
@@ -365,11 +418,11 @@ const cranium=[[-15,5,1,2],[-12,5,10,10],[-8,4,13.4,13],[-4,3,14.4,14],[1,1.3,15
 const skull=coachSurface(114,82,(u,v)=>{
  const [y,center,r,w]=through(cranium,v),z=w*sin(u*tau),a=abs(z),front=cos(u*tau);
  const pad=(h,d,x,b)=>gaussian(y-h,d)*gaussian(a-x,b);
- const arch=1.32*pad(10.24,2.1,7,5.2)-1.2*pad(7.23,1.89,7.53,3.8);
- const cheek=2.33*pad(2.07,4.35,8.82,4.17)+.51*pad(5.2,1.16,7.5,3.1);
+ const arch=1.14*pad(10.24,2.1,7,5.2)-.61*pad(7.23,1.89,7.53,3.8);
+ const cheek=3.1*pad(1.71,4.9,8.35,4.73)+.64*pad(5.2,1.16,7.5,3.1);
  const crease=-.54*pad(-2,3,5.7-y*.37,.71)+.11*sin(5*y-.24*a)*pad(12,1.9,3,6);
  const bridge=3.63*pad(6.1,5.3,0,2.19)+5.04*pad(2.06,2.51,0,3.13)+2.5*pad(1.05,1.48,3.22,1.42);
- const mouth=1.49*pad(-4.84,2.83,0,5.69)-.84*pad(-5.4,1,4.89,1.6);
+ const mouth=1.66*pad(-4.84,3.8,0,6.42)-.54*pad(-5.4,1,4.89,1.6);
  return [center+r*front+smooth(front*2)*(arch+cheek+crease+bridge+mouth),y,z]
 });
 // Continuous shoulder-to-wrist cloth, compressed on the inside of the elbow.
@@ -435,7 +488,7 @@ function softLocks(){
  for(let layer=0;layer<2;layer++)for(let i=-6;i<=6;i++){
   const q=i+6+13*layer,b=i/6,r=b*b,u=seed(q+90),a=1.56*sin(q*2.2);
   const x=17.1-14.8*r,z=15.4*b,L=46-16*r-10*layer+4.4*sin(3.85*q);
-  const y=-10.3+10*r,reach=12-5*r+2*layer;
+  const y=-9.52+9*r,reach=12-5*r+2*layer;
   const j=3.13+1.26*u;
   lock([[x-1,y+1,z,.7],[x+2.7,y-.8,z*1.12,j*.91],
     [x+reach*.56,y*.77-L*.23,z*1.17+a,j*1.15],
@@ -454,7 +507,7 @@ function beard(t){
    const k=i*1.723,angle=1.09+2.06*seed(k+1),x=cos(angle)*17,z=side*sin(angle)*17.2;
    const a=4*sin(angle*14)+2*seed(k),b=side*seed(k+8)*5;
    const d=7+14*seed(k+11)+1.2*sin(t*3+angle*5);
-   filament([x,18,z],[x+7+a,3,z+b*.73],[x-9-a,-4-d,z+b+4*side],[x+2-3*sin(k),-d,z-b*.18],(1.55)*(.46+seed(k+4)),silver[i%8])
+   filament([x,18,z],[x+6+a*1.33,3,z+b*1.22],[x-9-a*1.55,-4-d,z+b+5*side],[x+2-3*sin(k),-d,z-b*.18],(1.55)*(.46+seed(k+4)),silver[i%8])
   }
  }
  push(0,0,0,.027*sin(t*3.1),.023*sin(t*2.6));
@@ -469,54 +522,174 @@ function beard(t){
  for(const k of sides){
   for(let i=0;i<(94);i++){
    const h=seed(2*i+6),s=seed(9*i+3),drop=1+3.68*h;
-   filament([18.2,-.12-drop*.8,k*h*3],[26+2*s,1.14-drop*1.35,k*(4+2*s)],[20+2*h,-11-drop,k*(13+h*6)],[12+5*s,-1-drop*.93+sin(i)*2.3,k*(16+3*h)],1.02,silver[3+i%5])
+   filament([18.16+1.2*h,.1-drop*.63,k*(h*3-1.58)],[23.6+1.8*s,1.04-drop*1.1,k*(4+2*s)],[20+2*h,-11-drop,k*(13+h*6)],[12+5*s,-1-drop*.93+sin(i)*2.3+2*joy,k*(16+3*h)],1.02,silver[3+i%5])
   }
  }
 }
 function eye(k,t){
  const blink=.06+.94*smooth(min(1,abs((t+1.6)%4.4-2.2)*12));
- push(12.95,7.36,7.6*k,0,-.52*k);
- ball('733f34p',0,.14,0,1.65,1.59*blink,3.54);
- ball('e7d7bbp',.97,.05,0,1.02,1.39*blink,2.77);
- ball('354741e',1.72,.05,-.13*k,.84,1.32*blink,1.47);
- ball('140f0de',2.24,.04,-.1*k,.45,.9*blink,.88);
- ball('fffbeel',2.68,.56*blink,-.47,.22*blink);
- curve('b6775dp',.54,[.35,-.1,-3],[1.68,2.43*blink,-2],[1.77,2.43*blink,2],[.24,0,3],8);
- curve('c48770p',.45,[.42,-.45,-3],[1.69,-1.89*blink,-2],[1.48,-1.72*blink,2],[.24,-.29,3],9);
+ const lid=blink*(.913-.24*joy),shift=.47*glance-.08*k+.08*sin(t*1.63);
+ const gaze=lookDown*.33+.048+.08*cos(t*1.62);
+ push(13.57,7.36+.19*joy,7.25*k,0,-.485*k);
+ ball('854a37p',0,.12,0,1.8,1.73*lid,3.4);
+ ball('e9dcc7p',.89,.1,0,1.15,1.52*lid,2.82);
+ push(0,gaze*lid,shift);
+ ball('384c4ee',1.67,.04,0,.79,1.43*lid,1.49);
+ ball('110f0de',2.2,.06,0,.42,1.04*lid,.94);
+ ball('fffbeel',2.63,.65*lid,-.43,.245*blink);pop();
+ curve('b6775dp',.54,[.35,-.1,-3],[1.68,2.36*lid,-2],[1.77,2.36*lid,2],[.24,0,3],8);
+ curve('c48770p',.45,[.42,-.45,-3],[1.69,-1.64*lid,-2],[1.48,-1.51*lid,2],[.24,-.29,3],9);
  for(let j=0;j<3;j++){
   const y=-1.85-j*.51;
   filament([.75,y,-2.14*k],[1.72,y-.43,0],[1.31,y-.47,2*k],[-.84,y+.73,5*k],.21,'a16554p');
   filament([.89,.1-j*.28,2.62*k],[1,.85-j*.5,4*k],[0,1.15-j,5.1*k],[-1.35,1.37-j*1.4,6.65*k],.135,'884d40p')
  }
+ push(0,-.89+.31*joy+.26*sin(t*1.43+k*.4),0,.014*sin(t*2.7));
  for(let i=0;i<(20);i++){
   const h=seed(i+1),s=seed(i+2.5);
-  filament([.74,2.35+h*2.34,-4.75*k],[3.3,4.35+h*2.35,-1*k],[2.65+s,4.7+h*1.59,4*k],[-.83+s*1.52,1.4+h*1.13,(6.4+s)*k],.5,whites[i%6])
+  filament([-.76+s*1.3,2.14+h*2.33,-(3.37+1.18*s)*k],[3.57,3.98+h*2.5,-1*k],[2.3+s,4.1+h*1.73,4*k],[-.83+s*1.52,1.4+h*1.13,(6.4+s)*k],.5,whites[i%6])
  }
- pop()
+ pop();pop()
 }
+// A curved lip line with a soft lower edge and a narrow glimpse of teeth.
+function lipBand(height,offset,depth){
+ return coachSurface(18,42,(u,v)=>{
+  const z=2*v-1,span=max(.002,1-z*z),ang=tau*u;
+  return [19.25+depth-2.14*z*z+cos(ang)*.51*span,2.18*z*z+span*(height*sin(ang)+offset),6.58*z]
+ })
+}
+const lipLine=lipBand(.85,0,0),lowerLip=lipBand(.52,-1,-.17),teeth=lipBand(.33,.31,.095);
 function face(t){
- form(skull,'d39473p');
- // Corners lifted into the cheeks.
- curve('792f27p',.68,[17.6,-4.42,-5.43],[20.6,-7.2,-2.36],[20.6,-7.2,2.36],[17.6,-4.42,5.43],14);
- ball('401a18',18.5,-5.87,0,1.45,1.64,4.5);
- ball('f6dfc4p',19.74,-5.24,0,.54,.67,3.68);
- ball('ae584ap',18.72,-7.23,0,1.13,.62,3.53);
+ emit(skull,M,'dd9c7aa',1,joy);
+ // The smile opens at the centre, with lifted corners following the cheeks.
+ push(0,-5.52-.31*joy,0);
+ const rise=.72+joy*.63;
+ solid(lipLine,'592a23p',0,0,0,1,rise,1);
+ solid(lowerLip,'b56651p',0,0,0,1,rise,1);
+ solid(teeth,'e9d4b8p',0,0,0,1,rise,1);
+ pop();
  for(const k of sides){
   ball('ca8466p',-3,1,15*k,3.6,5.6,2.6,-.19);
   ball('ab664dp',-2,1,17*k,1.9,3.35,.88);
   ball('813f30p',19.5,.42,2.8*k,.93,.35,.72,.23);
   eye(k,t);
-  const point=a=>[18.4-1.95*cos(a),3.24+3.93*sin(a),k*(8.1+5.25*cos(a))];
+  const point=a=>[20.36-1.92*cos(a),2.72+3.63*sin(a),k*(8.1+5.25*cos(a))];
   for(let i=0;i<32;i++)rod('cb9f5cm',point(i*tau/32),point((i+1)*tau/32),.21);
   curve('c59750m',.24,point(0),[8,5,k*15],[3,6,17*k],[-3,4,k*17],9);
-  ball(bright,16.58,3.24,k*13.4,.55)
+  ball(bright,18.44,2.72,k*13.4,.55)
  }
- curve(bright,.25,[20.35,3.24,-2.85],[23.2,7,-2.4],[23.2,7,2.4],[20.35,3.24,2.85],10);
+ curve(bright,.25,[22.28,2.72,-2.85],[23.2,7,-2.4],[23.2,7,2.4],[22.28,2.72,2.85],10);
  beard(t);
  form(velvetHat,'8e1220c');form(brim,'e1e2dbf');
  furRing(-1,18,0,19.1,18.7,5.6,98);furRing(-2,22,0,18,17.8,3.2,74);
  const y=12+sin(4*t)*1.6;
  ball('e5e2dcf',-43,y,0,7.2,8.4,7.5);furRing(-43,y+1,0,6.6,6.8,6.4,35);
+}
+// Build the two fairleads while the coach's model frame is active.
+// Retain the local forward vector so the strap crosses the rail tangentially.
+function reinGuide(side){
+ const k=side?1:-1,z=k*18;
+ const centre=at(83,34.4,z);
+ centre.axis=at(84,34.4,z).map((x,i)=>x-centre[i]);
+ ball('986331m',83,28.28,z,2.1,1.4,2.84);
+ rod('835728m',[83,28.46,z],[83,31.04,z],1.22,.84);
+ const point=a=>[83,34.4+3.46*cos(a),z+2.42*sin(a)];
+ const count=14;
+ for(let i=0;i<count;i++){
+  const a=point(tau*i/count),b=point(tau*(i+1)/count);
+  rod('c79347m',a,b,.58);
+
+ }
+ return centre
+}
+// Inputs are the live glove / bit sockets, already in world space. The
+// travelling pulse uses the same clock through all three spans of a rein.
+function drawRein(A,B,scale,side,segment,seconds,guide=null){
+ const guided=segment===0&&guide;
+ const orbiting=true, sign=side?1:-1;
+ const t=seconds-.057*side, big=false;
+ const dx=B[0]-A[0],dy=B[1]-A[1],dz=B[2]-A[2],len=hypot(dx,dy,dz);
+ if(!(len>.01&&scale>0))return;
+ const length=len/scale,steps=24;
+ const horiz=hypot(dx,dz),nx=horiz>1e-4?-dz/horiz:0,nz=horiz>1e-4?dx/horiz:1;
+ // Longitudinal slack is gently lifted on the backswing. The quick
+ // downstroke releases a crest, a trough and a smaller settling ripple.
+ const amp=segment===0?1:segment===1?.71:.5;
+ const restSag=min(9.6,length*.069);
+ const stride=age*7.72+side*.84-segment*.68;
+ const knots=[];
+ const dist=(P,Q)=>hypot(P[0]-Q[0],P[1]-Q[1],P[2]-Q[2]);
+ const nearLen=guided?dist(A,guide):0,farLen=guided?dist(guide,B):len;
+ const pin=guided?max(4,min(steps-7,Math.round(steps*.255))):0;
+ const axial=guided?(guide.axis||[dx*scale/len,dy*scale/len,dz*scale/len]):null;
+ let cx=0,cy=0,glass=0,bend=0;
+ if(orbiting){
+  const r=orb.getBoundingClientRect(),edge=r.width*.3975;
+  cx=r.left+r.width*.5-wd*.5;cy=ht*.5-r.top-r.width*.457;
+  glass=edge/sqrt(1+(edge/F)**2);
+  // Approximate the arc/chord difference under a lightly tensioned strap.
+  bend=min(19*scale,len*len/(8*glass))
+ }
+ for(let i=0;i<=steps;i++){
+  const u=i/steps,v=1-u,arch=4*u*v;
+  if(i===0||i===steps){knots.push(i===0?A:B);continue}
+  if(guided&&i===pin){knots.push(guide);continue}
+  const q=t-.24*(segment+u),gate=smooth(u/.195)*smooth(v/.18);
+  let move=0,twist=0;
+  if(q>0&&q<1.22){
+   const wind=smooth(q/.36)*(1-smooth((q-.36)/.30));
+   const snap=gaussian(q-.51,.072),drop=gaussian(q-.668,.091);
+   const tail=(2.65*gaussian(q-.82,.10)-.94*gaussian(q-.982,.122))*(1-smooth((q-1)/.22));
+   move=amp*gate*(6.85*wind+18.6*snap-7.9*drop+tail);
+   twist=amp*gate*(2.85*snap-1.6*drop)
+  }
+  const sag=restSag*arch*(1+.072*sin(stride-u*1.72));
+  const vertical=orbiting?max(-13,move-sag):move-sag;
+  // Pass outside the neck on the way to each bit, leaving the endpoint
+  // exactly on the bit even when the head pitches on the stride.
+  const away=sign*scale*(twist+arch*((3.3)+u*(8.2)+.55*sin(stride*.63-2*u)));
+  let x=A[0]+u*dx+away*nx,y=A[1]+u*dy+vertical*scale,z=A[2]+u*dz+away*nz;
+  if(guided){
+   // Both spans approach the same bore along the coach's forward axis.
+   // The bore constrains position only, so a travelling impulse is not
+   // restarted at the rail. The leather remains free on either side.
+   const before=i<pin,p=before?1-i/pin:(i-pin)/(steps-pin);
+   const target=before?A:B,localLength=before?nearLen:farLen;
+   const tangent=min(localLength/scale*.86,before?38:132)*(before?-1:1);
+   const blend=p*p*(2-p),handle=tangent*p*(1-p)*(1-p);
+   const spanPoint=j=>guide[j]+(target[j]-guide[j])*blend+axial[j]*handle;
+   const freedom=smooth(p/(before?.56:.19));
+   const sideways=away*freedom*(before?.11:smooth(p/.33));
+   x=spanPoint(0)+sideways*nx;
+   y=spanPoint(1)+scale*freedom*(before?.18:1)*vertical;
+   z=spanPoint(2)+sideways*nz
+  }
+  if(orbiting){
+   const rr=hypot(x-cx,y-cy,z)||1;
+   const arc=guided?max(0,(i-pin)/(steps-pin)):u;
+   const lift=max(4*arc*(1-arc)*bend*(guided?smooth(arc/.12):1),glass+scale*2-rr)/rr;
+   x+=(x-cx)*lift;y+=(y-cy)*lift;z+=z*lift
+  }
+  knots.push([x,y,z])
+ }
+ // Use the existing tube instance buffer. A flattened cross-section,
+ // burnished upper edge and waxed thread all reuse its three render passes.
+ const half=scale*(big?1.02:1.04),thick=scale*(big?.41:.63);
+ for(let i=0;i<steps;i++){
+  const a=knots[i],b=knots[i+1];
+  const vx=b[0]-a[0],vy=b[1]-a[1],vz=b[2]-a[2],dl=hypot(vx,vy,vz);
+  if(dl<.001)continue;
+  const X=vx/dl,Y=vy/dl,Z=vz/dl;
+  const hz=hypot(X,Z)||1;
+  const L=-Z/hz,N=X/hz;                       // lateral
+  const U=-X*Y/hz,V=hz,W=-Z*Y/hz;             // upper edge
+  const l=dl*.501+scale*.062;
+  emit(tube,[thick*L,l*X,half*U,(a[0]+b[0])*.5,
+                  0,l*Y,half*V,(a[1]+b[1])*.5,
+            thick*N,l*Z,half*W,(a[2]+b[2])*.5],'653820k');
+  const on=(u,h,d)=>[a[0]+vx*u+half*h*U+thick*d*L,a[1]+vy*u+half*h*V,a[2]+vz*u+half*h*W+thick*d*N];
+  rod('b77d49k',on(-.02,.92,0),on(1.02,.92,0),scale*(big?.142:.205));
+ }
 }
 function santa(t,kick){
  for(const k of sides){
@@ -527,7 +700,8 @@ function santa(t,kick){
   ball('e3ded4f',0,6,0,11,4.35,10);furRing(0,7,0,10,9,4.2,34);
   rod('643a27k',[-6,-2,k*6],[6,-2,k*7],1.7);box(gold,2,-2,k*8,3.1,2.9,.9);pop()
  }
- push(-11,9,0,.068+.036*sin(3.1*t)-.13*kick);
+ const lean=.077*gaussian(strokeAge-.34,.21)-.069*gaussian(strokeAge-.79,.31);
+ push(-11,9,0,.043+.022*sin(3.1*t)-.11*kick+lean);
  form(parka,red);
  ball('2f1e1bk',4,15,0,32.4,5.4,28.5,-.065);
  box(gold,36,14,0,1.8,5.3,7.5);
@@ -541,14 +715,14 @@ function santa(t,kick){
  furRing(3,2,0,34.4,29.3,7.5,108);
  for(let i=0;i<4;i++)ball(bright,35-i*1.82,21+i*6,2,1.45);
  ball('e2ded1f',-1,54,0,24,11,26);furRing(-1,57,0,23,25,12,95);
- push(6,70,0,-.031+.043*sin(t*3.1+.4)-.08*kick,.08+.10*sin(t*1.9),.012,.956);
+ push(6,71.5,0,-.071+.18*lookDown+.029*sin(t*3.1+.4)-.062*kick-.48*lean,-.53*glance+.052*sin(t*1.9),.05*glance,1.012);
  face(t);pop();
  const hands=[];
  for(const sign of sides){
   const z=sign*24,h=24+3*sign+sin(t*3+sign)*2+kick*7;
-  const elbow=Math.atan2(h-20,32);
-  push(8,20,z,elbow*.79);push(-8,-20,0);
-  form(sleeve,'891628c');pop();pop();
+  const [lift,release,wrist]=armMotion(sign);
+  const elbow=Math.atan2(h-20,32)+.49*lift-.224*release;
+  push(0,0,z);emit(sleeve,M,'891628r',1,elbow);pop();
   push(8,20,z,elbow);
   for(let j=0;j<2;j++)for(let i=0;i<22;i++){
    const ring=a=>[19+3.55*j+.22*sin(a*8),10.18*cos(a),10.18*sin(a)];
@@ -560,13 +734,14 @@ function santa(t,kick){
   }
   push(31,0,0,-PI*.5);
   ball('dedacff',0,0,0,11.4,6,11.4);furRing(0,3,0,11,11,8,52);pop();
-  push(34,0,0,0,0,0,.91);push(-34,0,0);
+  push(34,0,0,wrist,sign*.08*lift,sign*wrist*.52,.91);push(-34,0,0);
   ball('38211ak',43,0,0,9.4,7.4,6.34);
   for(let j=0;j<3;j++)curve('7f4b2dk',.19,[37.1,3-j*3,sign*4],[39,4-j*3,sign*6.4],[44,3.9-j*3,sign*6.92],[46,3-j*3,sign*6.25],6);
   for(let j=0;j<4;j++)ball('482b20k',48.6-.25*j*j,4.2-2.83*j,0,3.5,1.82,6.46-j*.35,-.03*j);
   ball('623e2ck',43,5,-4*sign,6.7,3.3,3,.43);
   curve('ac8460',.38,[39,1,sign*6],[41,2,sign*7],[46,2,sign*7],[50,3,sign*6],9);
-  hands.push(at(49,4,0));pop();pop();pop()
+  curve('67371fk',1,[39,-5,-sign*3],[49,-7,-sign*4],[50,3,-sign*4],[51,4,-sign*2],9);
+  hands.push(at(51,4,-sign*2));pop();pop();pop()
  }
  pop();return hands
 }
@@ -1121,7 +1296,7 @@ function deerEar(k,id,t,coat){
  pop()
 }
 function deerEye(k,id,t){
- const blink=.04+.96*smooth(abs((t+id*.53+1.4)%4.12-2.06)*11);
+ const blink=1;
  ball('aa947bf',5.49,3.98,k*6.54,4.3,3.6,1.59,.18);
  push(6.11,4.06,k*7.5,.1,.17*k);
  ball('443026f',0,0,0,3.12,1.96*blink+.22,1.2);
@@ -1155,7 +1330,8 @@ function stag(p,id,t,kick){
  for(const k of sides)harness(k);
  // The ruff is part of the neck silhouette. Longer pale fibers emerge at
  // its lower throat and sweep towards the sternum as the neck moves.
- push(19.2,5,0,-.17+.083*sin(p-.8)+.065*kick);
+ const response=gaussian(strokeAge-.51-.24*(1+Math.floor(id/2))-.057*(id%2),.135);
+ push(19.2,5,0,-.17+.083*sin(p-.8)+.065*kick+.079*response);
  drawWinterNeck();
  winterHair(deerRuff,147);
  // The pale underfur is in the neck mesh itself. Small guard hairs
@@ -1217,7 +1393,7 @@ function lightSpot(x,y,r,intensity,color){
 }
 function wake(){if(!frameId&&!document.hidden)frameId=requestAnimationFrame(frame)}
 function restart(){
- leadInView=pendingLift=false;impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
+ resetDriver();orbitComplete=false;orbitSerial++;leadInView=pendingLift=false;impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
  audioButton.hidden=paused||!audio||audioButton.disabled;
  if(paused)audio?.stop();else audio?.restart();
  wake()
@@ -1242,16 +1418,17 @@ function frame(now){
  const duration=25.2;
  if(!paused){age+=dt;time+=dt}
  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);h.clearRect(0,0,wd,ht);
- if(time>=duration){
+ if(orbitComplete){
   audio?.stop();
   if(!reduced.matches){rest=setTimeout(restart,(48+44*Math.random())*1000)}
   return
  }
- orbitFrame(paused?duration*.48:time,age);
+ orbitFrame(paused?duration*.48:guideTime(time),age);
  if(!paused)wake()
 }
 // A physical ring on the glass. Distances are in the same model units
 // as the runners, not in projected pixels. +Z points towards the viewer.
+let orbitComplete=false,orbitDuration=25.2,orbitSerial=0;
 const glassLoc=uni('orbitGlass');
 let soleContact=null;
 const orbitFrame=(()=>{
@@ -1283,17 +1460,123 @@ const orbitFrame=(()=>{
    return mix(pts[a],pts[b],(d-dist[a])/(dist[b]-dist[a]))
   }}
  }
- let inbound,outbound,screenKey;
- const path=d=>d<0?inbound.sample(-d):d>lap?outbound.sample(d-lap):onRing(d);
- // Hermite joins guarantee the same velocity at touchdown and lift-off.
- function away(t,length){
-  const f=sat(t/entry);
-  return length*smooth(f)+speed*entry*f*(1-f)**2
+ // Use the neutral carriage centre as a single reference. Follow the
+ // same bank, radius and perspective as mount(), excluding the tiny vertical
+ // bob, the shake and the voluntary leap. All stations still share one lead.
+ let inbound,outbound,serial=-1,previous=0,cursor=0,baseCount,grid,seconds,points,key='';
+ const path=d=>d<0?inbound.sample(-d):d>lap?departure(d-lap):onRing(d);
+ function departure(d){
+  if(d<=outbound.length)return outbound.sample(d);
+  // A window can grow during the pass. Continue the same tangent and
+  // straighten it off screen rather than relocating the active path.
+  const e=outbound.sample(outbound.length),u=d-outbound.length;
+  const tangent=add(e,outbound.sample(outbound.length-1),-1);
+  const a=R*(1-exp(-u/R));
+  return add(add(e,tangent,a),[-1,0,0],u-a)
  }
- function distance(t){
-  if(t<entry)return -away(entry-t,inbound.length);
-  if(t>25.2-entry)return travel+away(t-25.2+entry,outbound.length);
-  return (t-entry)*speed
+ function anchor(d){
+  const p=path(d),X=unit(add(path(d+9),path(d-9),-1));
+  const f=smooth(max(-d,d-lap)/195),n=unit(p);
+  const Y=cross(unit(cross(X,unit(mix(unit(mix(n,up,f)),up,.04)))),X);
+  return add(mix(times(n,R),p,f),Y,51.2)
+ }
+ function locateIn(values,x){
+  let lo=0,hi=values.length-1;
+  while(hi-lo>1){const mid=(lo+hi)>>1;if(values[mid]<x)lo=mid;else hi=mid}
+  return lo+sat((x-values[lo])/(values[hi]-values[lo]))
+ }
+ function read(values,i){
+  const k=min(values.length-2,Math.floor(i));
+  return values[k]+(values[k+1]-values[k])*(i-k)
+ }
+ function setTrack(){
+  const basis=max(1,orb.offsetWidth*.3975);
+  const extent=z=>max(2.48,.5*wd*(hypot(1/basis,1/F)+z/F)+.63);
+  inbound=approach(false,extent(3.9));outbound=approach(true,extent(4.95));
+  // Uniform stations in model space. Ease the resolution outside the ring.
+  grid=[];points=[];
+  const samples=(from,to,n)=>{
+   for(let i=0;i<n;i++)grid.push(from+(to-from)*i/n)
+  };
+  samples(-inbound.length-span,0,360);
+  samples(0,lap,480);
+  samples(lap,lap+outbound.length,360);
+  grid.push(lap+outbound.length);
+  baseCount=grid.length;
+  for(const d of grid)points.push(anchor(d));
+  key='';cursor=previous=0;serial=orbitSerial
+ }
+ function projectTrack(k){
+  // k = scale/focal length. Work in projected pixels divided by scale.
+  // Match exactly the old speed at the front centre, not the mean of a lap.
+  const px=p=>p[0]/(1-k*p[2]),py=p=>p[1]/(1-k*p[2]);
+  const ref=speed*(px(anchor(lap*.5+.5))-px(anchor(lap*.5-.5)));
+  const last=lap+outbound.length;
+  // Only extend the exit for a window which grew after the entry began.
+  // The extension progressively straightens to fixed depth.
+  const margin=.5*wd*R*hypot(1/max(1,orb.offsetWidth*.3975),1/F);
+  // Bound with the unzoomed scale. Tolerate fractional CSS pixel rounding.
+  const safe=margin+wd*.5*4.95*R/F+.57*R;
+  const far=departure(outbound.length);
+  let extra=max(0,safe+far[0]);
+  if(extra>0){
+   const tangent=add(far,outbound.sample(outbound.length-1),-1);
+   extra+=(1+tangent[0]+abs(tangent[2])*wd*.5/F)*R
+  }
+  grid.length=points.length=baseCount;
+  const nb=extra>0?60:0;
+  for(let i=1;i<=nb;i++){
+   const d=last+extra*i/nb;grid.push(d);points.push(anchor(d))
+  }
+  seconds=new Float64Array(grid.length);
+  // The driver can be nearly stationary in projection while a pair
+  // is already broadside. Limit the fastest station, not just the sled.
+  const projected=new Float64Array(grid.length);
+  for(const offset of [0,span-292,span-146,span]){
+   let x,y;
+   for(let i=0;i<grid.length;i++){
+    const p=offset?anchor(grid[i]+offset):points[i],a=px(p),b=py(p);
+    if(i){
+     const ds=grid[i]-grid[i-1];
+     const onGlass=smooth((grid[i]+offset+135)/168)*(1-smooth((grid[i]+offset-lap+32)/170));
+     const weight=offset?.73+.27*onGlass:1;
+     projected[i]=max(projected[i],hypot(a-x,b-y)*weight/ds)
+    }
+    x=a;y=b
+   }
+  }
+  // Soften the transition as the limiting pair changes. Keep the centre
+  // broadside pass at its reference speed and avoid spikes at contact.
+  for(let i=1;i<points.length;i++){
+   const step=grid[i]-grid[i-1];
+   let avg=0,weight=0;
+   for(let j=max(1,i-18);j<=min(points.length-1,i+18);j++){
+    const w=gaussian(grid[j]-grid[i],31);avg+=w*projected[j];weight+=w
+   }
+   const ringSpan=smooth((grid[i]+span+135)/236)*(1-smooth((grid[i]-lap+100)/236));
+   const slope=max(.96*ringSpan,projected[i]*.983,avg/weight);
+   seconds[i]=seconds[i-1]+slope*step/ref
+  }
+ }
+ function advance(sec,sc){
+  if(serial!==orbitSerial||!grid||sec<previous)setTrack();
+  const k=sc/F,projection=wd+':'+ht+':'+orb.offsetWidth+':'+Math.round(k*1e7);
+  if(projection!==key){
+   // Time since launch is not a fraction of a changing duration. Keep the
+   // same physical station and only re-time the distance still ahead.
+   const at=key?read(grid,cursor):grid[0];
+   projectTrack(k);cursor=locateIn(grid,at);key=projection
+  }
+  const end=seconds[seconds.length-1];
+  if(paused){
+   orbitComplete=false;orbitDuration=end;
+   return (25.2*.48-entry)*speed
+  }
+  const elapsed=read(seconds,cursor)+max(0,sec-previous);previous=sec;
+  cursor=locateIn(seconds,elapsed);
+  orbitDuration=sec+max(0,end-elapsed);
+  orbitComplete=elapsed>=end;
+  return read(grid,cursor)+span
  }
  return function orbitFrame(sec,age){
   const rect=orb.getBoundingClientRect(),stagePose=new DOMMatrixReadOnly(getComputedStyle($('stage')).transform==='none'?undefined:getComputedStyle($('stage')).transform);
@@ -1301,17 +1584,7 @@ const orbitFrame=(()=>{
   const rx=rect.left+rect.width*.5-wd*.5+.043*diameter*stagePose.b;
   const ry=ht*.5-rect.top-rect.height*.5+.043*diameter*stagePose.a;
   const edge=diameter*.3975,radius=edge/sqrt(1+(edge/F)**2),sc=radius/R,center=[rx,ry,0];
-  if(screenKey!==wd+':'+ht){
-   screenKey=wd+':'+ht;
-   // The projected endpoints clear the viewport by at least the length
-   // of the head, antlers or the rear of the sleigh, even on a wide screen.
-   // Use the smallest possible globe for the exit bound, even if the
-   // user zoomed in before entering fullscreen and then zooms back out.
-   const basis=max(1,orb.offsetWidth*.3975);
-   const extent=z=>max(2.48,.5*wd*(hypot(1/basis,1/F)+z/F)+.63);
-   inbound=approach(false,extent(3.9));outbound=approach(true,extent(4.95))
-  }
-  const lead=distance(sec),opacity=1;
+  const lead=advance(sec,sc),opacity=1;
   const world=p=>add(center,p,sc);
   function project(p){
    const f=F/(F-p[2]);
@@ -1346,7 +1619,7 @@ const orbitFrame=(()=>{
   const stations=[];
   function mount(d,lane,id,phase=0){
    const sled=id<0,localScale=sled?1:1-.021*(id%3);
-   const p=path(d),X=unit(add(path(d+1),path(d-1),-1));
+   const p=path(d),X=unit(add(path(d+9),path(d-9),-1));
    const airborne=smooth(max(-d,d-lap)/195);
    const N=unit(mix(unit(p),up,airborne)),W=unit(cross(X,N));
    const railShift=add(p,W,lane);
@@ -1383,15 +1656,25 @@ const orbitFrame=(()=>{
     if(jump<4)mark(at(hoof[0],ground+.42,hoof[2]),X,4.7,weight*(1-jump/4))
    }
   }
+  // Four spatial cues: approach to the front, far bend, lift-off and departure.
+  const fraction=(lead-span)/lap;
+  drive(time,Number(fraction>.196)+Number(fraction>.58)+Number(fraction>.929)+Number(fraction>1.31));
   mount(lead-span,0,-1);
+  // Express the next pair's position in the driver's local coordinate frame.
+  const target=world(path(lead-span+188)),toward=add(target,at(0,83,0),-1);
+  const local=j=>M[j]*toward[0]+M[j+4]*toward[1]+M[j+8]*toward[2];
+  glance=Math.tanh(2.8*local(2)/max(1,local(0)))+.072*sin(age*1.55);
+  lookDown=Math.tanh(local(1)/max(1,local(0)))*.66;
+  reinSound(project(stations[0])[0]/wd*2-1,visible(stations[0])?.93:.61);
   const couplings=[at(79,2,-33),at(79,2,33)];
+  const guides=[reinGuide(0),reinGuide(1)];
   const {hands,lamp}=coach(age,recoil(.39));
   let previous=hands,trace=couplings;
   for(let pair=0;pair<3;pair++){
    const bits=[],hitch=[];
    for(let j=0;j<2;j++){
     const sign=j?1:-1,id=2*pair+j,d=lead-(2-pair)*146-sign*13;
-    const p=age*(speed*tau/141+.084*sin(id*4.12))+[0,2.45,1.33,4.76,3.8,1.72][id];
+    const p=sec*(speed*tau/141+.084*sin(id*4.12))+[0,2.45,1.33,4.76,3.8,1.72][id];
     mount(d,sign*(29+pair*1.5),id,p);
     bits.push(stag(p,id,age,recoil((2-pair)*.124))[j]);hitch.push(at(-8,4,sign*12));
     soleContact=null
@@ -1403,7 +1686,7 @@ const orbitFrame=(()=>{
      const point=f=>add(add(mix(A,B,f),n,sc*min(21,distance**2/(6*R))),up,-sc*sag);
      curve(color,r*sc,A,point(.31),point(.69),B,12)
     }
-    connect(previous[j],bits[j],12+2*sin(4*age+pair+j),.87,'a76b3ek');
+    drawRein(previous[j],bits[j],sc,j,pair,strokeAge,guides[j]);
     connect(trace[j],hitch[j],6+sin(4*age+j),1.23,'70412dk')
    }
    previous=bits;trace=hitch
@@ -1427,7 +1710,7 @@ const orbitFrame=(()=>{
    }
   }
   const stereo=project(lamp)[0]/wd*2-1;
-  if(!paused)audio?.music(stereo*1.3,smooth(sec/1.35)*smooth((25.2-sec)/1.2)*(visible(lamp)?.8:.29),lead-span>lap*.32,sec)
+  if(!paused)audio?.music(stereo*1.3,smooth(sec/1.35)*smooth((orbitDuration-sec)/1.2)*(visible(lamp)?.8:.29),lead-span>lap*.32,time,sec,strokeAge)
  }
 })();
 

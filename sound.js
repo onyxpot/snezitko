@@ -2,7 +2,7 @@
   'use strict';
   const byId = id => document.getElementById(id);
   const mute = byId('audio');
-  const files = {voice: 'sound/santa.wav', bells: 'sound/rolnicky.wav'};
+  const files = {whisk:'sound/oteze.wav', rub:'sound/treni.wav', voice: 'sound/santa.wav', bells: 'sound/rolnicky.wav'};
   const decoded = {}, requests = {};
   const AC = window.AudioContext || window.webkitAudioContext;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -39,6 +39,8 @@
         pan.connect(mix).connect(ac.destination);
         read('voice');
         read('bells');
+        read('whisk');
+        read('rub');
       }
       if (ac.state !== 'running') await ac.resume();
       return ac.state === 'running';
@@ -66,9 +68,19 @@
   }
 
   function play(buffer, output, level, offset = 0) {
-    if (!buffer || offset >= buffer.duration) return null;
+    if (!buffer) return null;
+    const looping = buffer === longBells;
+    if (looping && offset >= decoded.bells.duration) {
+      offset = 1.15 + (offset-1.15) % (decoded.bells.duration-1.15);
+    }
+    if (offset >= buffer.duration) return null;
     const source = ac.createBufferSource(), gain = ac.createGain();
     source.buffer = buffer;
+    if (looping) {
+      source.loop = true;
+      source.loopStart = 1.15;
+      source.loopEnd = decoded.bells.duration;
+    }
     gain.gain.value = 0;
     gain.gain.linearRampToValueAtTime(level, ac.currentTime + 0.016);
     source.connect(gain).connect(output);
@@ -84,7 +96,45 @@
     out.source.stop(now + .06);
   }
 
+  const ropes = new Set();
+  let nextRub=0,previousRub=-1,alternate=0,lastWhisk=-1;
+  function leather(buffer,position,gain,rate,offset=0,duration=buffer.duration){
+    const output=ac.createStereoPanner ? ac.createStereoPanner() : ac.createGain();
+    if(output.pan)output.pan.value=Math.max(-.94,Math.min(.94,position));
+    output.connect(ac.destination);
+    const source=ac.createBufferSource(), level=ac.createGain();
+    source.buffer=buffer;source.playbackRate.value=rate;
+    level.gain.setValueAtTime(0,ac.currentTime);
+    level.gain.linearRampToValueAtTime(gain,ac.currentTime+.012);
+    source.connect(level).connect(output);
+    const hit={source,gain:level};ropes.add(hit);
+    source.onended=()=>{ropes.delete(hit);output.disconnect()};
+    source.start(0,offset,duration);
+  }
+  // Alternate short, irregular pulls, driven by stride phase. No noise loop.
+  function friction(x,volume,stride,cue){
+    if (!decoded.rub||stride<nextRub||volume<.035) return;
+    const tension=Math.exp(-(((cue-.44)/.28)**2));
+    nextRub=stride+.279+.189*Math.random()-.058*tension;
+    const pick=(previousRub+1+Math.floor(Math.random()*7))%8;
+    previousRub=pick;
+    const side=alternate++%2?1:-1;
+    const weight=(.032+.018*Math.random()+.019*tension)*(.23+.77*volume);
+    leather(decoded.rub,x+.079*side,weight,.875+.19*Math.random()+.058*tension,pick*.42,.419)
+  }
+  async function swish(x,power,audition=false){
+    if(!AC||muted||document.hidden||!airborne)return;
+    if(ac?.state!=='running'){
+      if(!audition||!await activate())return
+    }
+    const hit=decoded.whisk||await read('whisk');
+    if(!hit||muted||document.hidden||!airborne||ac.currentTime-lastWhisk<.3)return;
+    lastWhisk=ac.currentTime;
+    leather(hit,x,.255*power,.97+Math.random()*.06)
+  }
   function quiet() {
+    for(const hit of ropes)fade(hit);
+    ropes.clear();nextRub=0;lastWhisk=-1;
     fade(bells);
     fade(voice);
     bells = voice = null;
@@ -105,13 +155,14 @@
     if (!muted && !document.hidden && !reduced.matches) activate();
   }
 
-  function music(x, volume, speak, seconds = (performance.now() - flightStart) / 1000) {
+  function music(x, volume, speak, seconds = (performance.now() - flightStart) / 1000, stride=seconds, cue=9) {
     if (!airborne || muted || document.hidden || ac?.state !== 'running') return;
     const now = ac.currentTime;
+    friction(x,volume,stride,cue);
     pan.pan?.setTargetAtTime(Math.max(-.92, Math.min(.92, x)), now, .08);
-    mix.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), now, .08);
+    mix.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), now, .2);
     if (!bells && decoded.bells) bells = play(bellTrack(), pan, .37, seconds);
-    if (speak && call && !heard && decoded.voice && seconds < 21) {
+    if (speak && call && !heard && decoded.voice && seconds < 90) {
       firstCall = false;
       heard = true;
       voice = play(decoded.voice, pan, .69);
@@ -139,7 +190,7 @@
     activate();
   }
 
-  window.teamAudio = {music, restart, stop};
+  window.teamAudio = {music, restart, stop, swish};
   if (!AC) {
     mute.disabled = true;
     return;
