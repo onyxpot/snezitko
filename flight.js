@@ -1217,7 +1217,7 @@ function lightSpot(x,y,r,intensity,color){
 }
 function wake(){if(!frameId&&!document.hidden)frameId=requestAnimationFrame(frame)}
 function restart(){
- impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
+ leadInView=pendingLift=false;impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
  audioButton.hidden=paused||!audio||audioButton.disabled;
  if(paused)audio?.stop();else audio?.restart();
  wake()
@@ -1225,6 +1225,7 @@ function restart(){
 // Propagate each impulse from the lead animals to the runners. Overlapping
 // impulses share the available clearance without resetting the previous pose.
 const impulses=[];
+let leadInView=false,pendingLift=false;
 function recoil(delay){
  let free=1,settle=0;
  for(const start of impulses){
@@ -1270,7 +1271,7 @@ const orbitFrame=(()=>{
  const start=onRing(0),T=unit(add(onRing(.1),onRing(-.1),-1));
  function approach(out,extent){
   const B=add(start,T,(out?.94:-.74)*R),C=times(out?[-min(1.85,extent*.65),1.12,-2.21]:[min(1.67,extent*.65),1.24,-1.95],R),
-        D=times(out?[-extent,.61,-3.64]:[extent,.72,-3.51],R);
+        D=times(out?[-extent,.61,-4.95]:[extent,.72,-3.9],R);
   const pts=[start],dist=[0];
   for(let i=1;i<=360;i++){
    const u=i/360,v=1-u,p=start.map((x,j)=>v*v*v*x+3*v*v*u*B[j]+3*v*u*u*C[j]+u*u*u*D[j]);
@@ -1302,15 +1303,23 @@ const orbitFrame=(()=>{
   const edge=diameter*.3975,radius=edge/sqrt(1+(edge/F)**2),sc=radius/R,center=[rx,ry,0];
   if(screenKey!==wd+':'+ht){
    screenKey=wd+':'+ht;
-   // The lead pair is already inside the right edge when summoned.
-   const extent=max(1.37,min(4.26,.408*wd*(1/radius+3.51/F)));
-   inbound=approach(false,extent);outbound=approach(true,extent)
+   // The projected endpoints clear the viewport by at least the length
+   // of the head, antlers or the rear of the sleigh, even on a wide screen.
+   // Use the smallest possible globe for the exit bound, even if the
+   // user zoomed in before entering fullscreen and then zooms back out.
+   const basis=max(1,orb.offsetWidth*.3975);
+   const extent=z=>max(2.48,.5*wd*(hypot(1/basis,1/F)+z/F)+.63);
+   inbound=approach(false,extent(3.9));outbound=approach(true,extent(4.95))
   }
-  const lead=distance(sec),opacity=smooth(sec/.92)*smooth((25.2-sec)/1.8);
+  const lead=distance(sec),opacity=1;
   const world=p=>add(center,p,sc);
   function project(p){
    const f=F/(F-p[2]);
    return [wd*.5+rx+(p[0]-rx)*f,ht*.5-ry-(p[1]-ry)*f]
+  }
+  if(!leadInView&&project(world(path(lead-13)))[0]<wd-min(85,sc*93)){
+   leadInView=true;
+   if(pendingLift){impulses.push(time);pendingLift=false}
   }
   const visible=p=>{
    const d=[p[0]-rx,p[1]-ry,p[2]-F],u=sat(-F*d[2]/dot(d,d));
@@ -1418,13 +1427,14 @@ const orbitFrame=(()=>{
    }
   }
   const stereo=project(lamp)[0]/wd*2-1;
-  if(!paused)audio?.music(stereo*1.3,opacity*(visible(lamp)?.8:.29),lead-span>lap*.32,sec)
+  if(!paused)audio?.music(stereo*1.3,smooth(sec/1.35)*smooth((25.2-sec)/1.2)*(visible(lamp)?.8:.29),lead-span>lap*.32,sec)
  }
 })();
 
 $('stage').addEventListener('globeshake',()=>{
  if(reduced.matches)return;
  if(rest)restart();
+ if(!leadInView){pendingLift=true;return}
  while(impulses.length&&time-impulses[0]>2.5)impulses.shift();
  if(!impulses.length||time-impulses[impulses.length-1]>.19)impulses.push(time);
  wake()
