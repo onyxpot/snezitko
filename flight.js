@@ -16,6 +16,7 @@ function shader(kind,src){
 }
 const batches=[];
 shader(gl.VERTEX_SHADER,`
+uniform bool mirrorPass;
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
 layout(location=2) in vec4 a;
@@ -76,11 +77,57 @@ void main(){
  shadowPos=vec3(dot(X,r),dot(Y,r),-dot(L,r))/vec3(shadowSpan,shadowSpan,550.);
  float w=frame.z-P.z;
  gl_Position=depthOnly?vec4(shadowPos,1.):vec4(2.*(P.xy*frame.z-orbitGlass.xy*P.z)/frame.xy,-P.z*(orbitGlass.z>0.? .36:1.),w);
+ if(!depthOnly && orbitGlass.z>0.){
+  float R=orbitGlass.z, k=R/frame.z;
+  vec3 X=vec3(P.xy-orbitGlass.xy,P.z)/R;
+  if(mirrorPass){
+   // Find the specular point on a convex sphere. At polar angle b the
+   // angle of incidence i equals atan(sin(b),cos(b)-R/F).
+   // In the triangle centre / highlight / object: b+i-asin(sin(i)/r)=phi.
+   float r=max(1.0001,length(X)),rho=length(X.xy);
+   float phi=atan(rho,X.z);
+   float b=phi/(1.+(1.-1./r)/(1.-k));
+   for(int j=0;j<3;j++){
+    float sn=sin(b),cs=cos(b);
+    float d2=max(.01,1.+k*k-2.*k*cs);
+    float q=sn*inversesqrt(d2)/r;
+    float slope=1.+(1.-k*cs)/d2*(1.-(cs-k)*inversesqrt(d2)/r*inversesqrt(max(.0001,1.-q*q)));
+    b=clamp(b-(b+atan(sn,cs-k)-asin(min(.999999,q))-phi)/max(1.,slope),0.,acos(k));
+   }
+   vec2 glassXY=orbitGlass.xy+X.xy/max(rho,.0001)*(R*sin(b)/(1.-k*cos(b)));
+   gl_Position=vec4(2.*glassXY/frame.xy,.80+.12*min(1.,r-1.),1.);
+  }else if(X.z<k){
+   // Hollow concentric shell, air on both sides. Thickness .006 R, n=1.5.
+   // b is the conserved ray impact parameter in R units. For the four
+   // interfaces, evaluate the difference of the Snell angles at mid-wall.
+   // Invert the projection at the actual depth rather than warping a quad.
+   float invW=1./(1.-X.z*k);
+   vec2 offset=X.xy*invW;
+   float d2=dot(offset,offset);
+   float b2=d2/(1.+k*k*d2);
+   if(b2<1.){
+    const float h=.006,n=1.5,m=1.-.5*h;
+    float u=0.;
+    for(int j=0;j<4;j++){
+     float q2=b2*(1.-u)*(1.-u)/(1.-k*k*b2*(2.-u)*u);
+     float dev=2.*h/m*(inversesqrt(max(.0001,m*m-q2))-inversesqrt(n*n*m*m-q2));
+     float f=max(0.,k*q2-X.z)*dev*invW*inversesqrt(1.-k*k*q2);
+     float v=f/(1.+f);
+     u=j==0?v:.5*(u+v);
+    }
+    // Fade to the unrefracted exterior across the thin grazing band.
+    gl_Position.xy-=2.*R*offset*u*smoothstep(0.,.063,1.-b2)*w/frame.xy;
+   }
+  }
+ }
 }`);
 shader(gl.FRAGMENT_SHADER,`
 in vec3 N,P,Q,shadowPos;
 in vec4 paint;
 uniform vec3 lamp,origin;
+uniform bool mirrorPass;
+uniform sampler2D plate;
+uniform vec3 platePose;
 uniform bool depthOnly;
 uniform vec4 orbitGlass;
 uniform highp sampler2DShadow shadowMap;
@@ -126,11 +173,60 @@ vec3 sky(vec3 r){
 }
 void main(){
  if(depthOnly){frag=vec4(1.);return;}
+ float transmission=1.,chord=0.;
  if(orbitGlass.z>0.){
-  vec3 ray=P-vec3(orbitGlass.xy,frame.z);
-  float t=clamp(-ray.z*frame.z/dot(ray,ray),0.,1.);
-  vec3 nearest=vec3(0.,0.,frame.z)+t*ray;
-  if(dot(nearest,nearest)<orbitGlass.z*orbitGlass.z)discard;
+  float radius=orbitGlass.z,k=radius/frame.z;
+  vec2 hit=frame.xy*(gl_FragCoord.xy/viewport-.5)-orbitGlass.xy;
+  float h2=dot(hit,hit)/(radius*radius);
+  float inside=1.-h2*(1.-k*k);
+  if(mirrorPass){
+   // A dim first-surface reflection. Sort it behind the primary pass and
+   // attenuate elevated forms before they can read as a second figure.
+   vec3 X=vec3(P.xy-orbitGlass.xy,P.z)/radius;
+   float gap=length(X)-1.;
+   if(inside<=0.||X.z<k-.10||gap>.59||gap<-.02)discard;
+   float mu=sqrt(inside/(1.+k*k*h2));
+   float f=.138+.25*pow(1.-mu,3.);
+   float a=f*smoothstep(.04,.27,mu)*smoothstep(k-.10,k+.13,X.z)*exp(-5.4*max(0.,gap));
+   vec3 L=normalize(vec3(-.46,1.,.58));
+   float glow=1./(1.+dot(lamp-P,lamp-P)/(600.*origin.z*origin.z));
+   vec3 c=paint.rgb*(.55+.45*abs(dot(normalize(N),L)))+vec3(.035,.06,.10);
+   c+=vec3(.7,.36,.09)*(glow+(round(paint.a)==2.?1.:0.));
+   frag=vec4(c*a,a);return;
+  }
+  if(inside>0.){
+   float closest=frame.z*h2*k*k/(1.+k*k*h2);
+   if(P.z<closest){
+    chord=sqrt(inside/(1.+k*k*h2));
+    vec2 uv=vec2(.5,.4576)+mat2(platePose.x,-platePose.y,platePose.y,platePose.x)*vec2(hit.x,-hit.y);
+    // Guard the base, the body of the building and any unavailable plate.
+    if(uv.y>=.5||platePose.z<.5&&uv.y>.228)discard;
+    vec2 st=uv*vec2(1.,2.);
+    vec3 plateRGB=texture(plate,st).rgb;
+    float luma=dot(plateRGB,vec3(.25,.62,.13));
+    // The central tower and rooftops are bright against dark sky. Close
+    // dark bands only BETWEEN bright pieces, not above the silhouette.
+    // Avoid classifying the blue specular rim as masonry.
+    float dx=abs(uv.x-.5);
+    float roof=texture(plate,st-vec2(0.,.012)).g;
+    float below=texture(plate,st+vec2(0.,.012)).g;
+    float support=min(max(roof,texture(plate,st-vec2(0.,.024)).g),
+                      max(below,texture(plate,st+vec2(0.,.024)).g));
+    if(uv.y>.228 && dx<.215){
+     float structure=max(luma,support*.83);
+     if(dx<.15 && uv.y<.348 && structure>.218)discard;
+     if(uv.y>=.318){
+      float top=max(roof,texture(plate,st-vec2(0.,.058)).g);
+      if(structure>.222||top>.37||uv.y>.393&&dx<.154)discard;
+     }
+    }
+    float sheen=smoothstep(.31,.95,luma);
+    float path=length(vec3(P.xy-orbitGlass.xy,P.z))/radius;
+    transmission=(.88-.105*chord)*(.40+.60*smoothstep(.0,.45,chord))*(1.-.98*sheen);
+    transmission*=1.-.14*smoothstep(1.,2.8,path);
+    if(transmission<.023)discard;
+   }else if(length(vec3(P.xy-orbitGlass.xy,P.z))<radius)discard;
+  }
  }
  vec3 n=normalize(N),l=normalize(vec3(-.46,1.,.58)),v=normalize(vec3(-P.xy,frame.z-P.z));
  vec3 albedo=pow(paint.rgb,vec3(2.2));
@@ -182,11 +278,12 @@ void main(){
  if(round(paint.a)==2.)color=paint.rgb*vec3(3.9,3.1,1.9);
  vec3 mapped=color*(2.03*color+.13)/(color*(2.27*color+.61)+.14);
  color=mix(color/(1.+.5*color),mapped,.44);
- float coverage=alpha;
+ float coverage=alpha*transmission;
  if(Q.z < -9900.){
   coverage*=.79*(1.-.74*smoothstep(.35,1.,abs(Q.y)))*(1.-smoothstep(.59,1.,Q.x));
   color=mix(color,albedo*vec3(.76,.79,.83),.35*fur);
  }
+ if(chord>0.)color=mix(color,color*vec3(.81,.93,1.)+vec3(.022,.036,.059),chord);
  frag=vec4(pow(clamp(color,0.,1.),vec3(.45455))*coverage,coverage);
 }
 
@@ -209,7 +306,36 @@ gl.bindFramebuffer(gl.FRAMEBUFFER,ofb);
 gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,occ,0);
 gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
 let rw=0,rh=0;
-function renderLit(x,y,sc){
+// The same-origin Unreal plate is opaque RGB. Sample the displayed frame,
+// not the requested angle (spin previews can trail it by several degrees).
+const mirrorFlag=uni('mirrorPass'),platePose=uni('platePose'),plateTexture=gl.createTexture();
+gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,plateTexture);
+for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,768,384);
+gl.uniform1i(uni('plate'),2);gl.activeTexture(gl.TEXTURE0);
+let plateStamp=null,plateBlocked=false;
+const plateCanvas=document.createElement('canvas');
+plateCanvas.width=768;plateCanvas.height=384;
+const plateCtx=plateCanvas.getContext('2d',{alpha:false});
+function refreshPlate(pose,diameter){
+ const canvas=$('castle'),first=$('first'),poster=first&&!first.hidden;
+ const src=poster?first:canvas;
+ const key=poster?'first':typeof stamp==='string'&&stamp?stamp+(typeof shown==='number'?'/'+shown:''):'';
+ if(src&&key&&key!==plateStamp&&!plateBlocked){
+  const w=poster?first.naturalWidth:canvas.width;
+  if(w)try{
+   plateCtx.drawImage(src,0,0,w,w*.5,0,0,768,384);
+   gl.activeTexture(gl.TEXTURE2);
+   // upload once per displayed view, never per stationary frame
+   gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,plateCanvas);
+   plateStamp=key
+  }catch(e){plateBlocked=true}
+ }
+ gl.uniform3f(platePose,pose.a/diameter,pose.b/diameter,plateStamp&&!plateBlocked?1:0)
+}
+function renderLit(x,y,sc,mirror=false){
  gl.uniform3f(uOrigin,x,y,sc);
  gl.uniform1f(uSpan,410);
  gl.uniform2f(uViewport,cv.width,cv.height);
@@ -231,6 +357,12 @@ function renderLit(x,y,sc){
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  gl.bindTexture(gl.TEXTURE_2D,map);
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,occ);
+ if(mirror){
+  gl.uniform1i(mirrorFlag,1);
+  // Only solid silhouettes and articulated limbs. Skip fibers and tiny fittings.
+  for(const b of batches)if(b.k&&b!==strands&&b!==tube&&b!==bead)b.draw(2);
+  gl.uniform1i(mirrorFlag,0)
+ }
  for(const b of batches)if(b.k&&b!==strands)b.draw(false);
  if(strands.k){
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -1391,7 +1523,14 @@ function lightSpot(x,y,r,intensity,color){
  g.addColorStop(.24,'rgba('+color+','+intensity*.36+')');g.addColorStop(1,'rgba('+color+',0)');
  h.fillStyle=g;h.fillRect(x-r,y-r,2*r,2*r)
 }
-function wake(){if(!frameId&&!document.hidden)frameId=requestAnimationFrame(frame)}
+function wake(){
+ if(frameId||document.hidden)return;
+ if(typeof stamp==='undefined'&&document.readyState!=='complete'){
+  document.addEventListener('DOMContentLoaded',()=>{frameId=0;wakeAfterPlate()},{once:true});
+  frameId=-1
+ }else wakeAfterPlate()
+}
+function wakeAfterPlate(){if(!document.hidden)frameId=requestAnimationFrame(frame)}
 function restart(){
  resetDriver();orbitComplete=false;orbitSerial++;leadInView=pendingLift=false;impulses.length=0;clearTimeout(rest);time=0;rest=0;last=performance.now();paused=reduced.matches;
  audioButton.hidden=paused||!audio||audioButton.disabled;
@@ -1446,9 +1585,12 @@ const orbitFrame=(()=>{
  // Inbound and outbound cubics have the same endpoints and tangents as
  // the track. Invert arc length once so curved sections don't stretch the team.
  const start=onRing(0),T=unit(add(onRing(.1),onRing(-.1),-1));
+ // Preserve the ring tangent and ease the depth of the free flight.
+ // Keep the departure broadside longer so the sleigh does not hide the team.
+ const entryDepth=2.82,exitDepth=2.38;
  function approach(out,extent){
-  const B=add(start,T,(out?.94:-.74)*R),C=times(out?[-min(1.85,extent*.65),1.12,-2.21]:[min(1.67,extent*.65),1.24,-1.95],R),
-        D=times(out?[-extent,.61,-4.95]:[extent,.72,-3.9],R);
+  const B=add(start,T,(out?.94:-.74)*R),C=times(out?[-min(1.85,extent*.65),.879,-1.16]:[min(1.67,extent*.65),1.19,-1.49],R),
+        D=times(out?[-extent,.518,-exitDepth]:[extent,.72,-entryDepth],R);
   const pts=[start],dist=[0];
   for(let i=1;i<=360;i++){
    const u=i/360,v=1-u,p=start.map((x,j)=>v*v*v*x+3*v*v*u*B[j]+3*v*u*u*C[j]+u*u*u*D[j]);
@@ -1492,7 +1634,7 @@ const orbitFrame=(()=>{
  function setTrack(){
   const basis=max(1,orb.offsetWidth*.3975);
   const extent=z=>max(2.48,.5*wd*(hypot(1/basis,1/F)+z/F)+.63);
-  inbound=approach(false,extent(3.9));outbound=approach(true,extent(4.95));
+  inbound=approach(false,extent(entryDepth));outbound=approach(true,extent(exitDepth));
   // Uniform stations in model space. Ease the resolution outside the ring.
   grid=[];points=[];
   const samples=(from,to,n)=>{
@@ -1516,7 +1658,7 @@ const orbitFrame=(()=>{
   // The extension progressively straightens to fixed depth.
   const margin=.5*wd*R*hypot(1/max(1,orb.offsetWidth*.3975),1/F);
   // Bound with the unzoomed scale. Tolerate fractional CSS pixel rounding.
-  const safe=margin+wd*.5*4.95*R/F+.57*R;
+  const safe=margin+wd*.5*exitDepth*R/F+.57*R;
   const far=departure(outbound.length);
   let extra=max(0,safe+far[0]);
   if(extra>0){
@@ -1713,8 +1855,14 @@ const orbitFrame=(()=>{
    previous=bits;trace=hitch
   }
   const mid=mix(stations[0],mix(stations[5],stations[6],.5),.5);
-  gl.uniform4f(glassLoc,rx,ry,radius,mid[2]);gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);
-  renderLit(mid[0],mid[1],sc);
+  // The painted rim is inset by about one CSS pixel at desktop size.
+  // Offset only the optical sphere, in the rotating stage's coordinates.
+  const opticalEdge=diameter*.39696;
+  const opticalRadius=opticalEdge/hypot(1,opticalEdge/F);
+  gl.uniform4f(glassLoc,rx-.0006*diameter*stagePose.b,ry-.0006*diameter*stagePose.a,opticalRadius,mid[2]);gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);
+  const horizon=radius*radius/F;
+  if(stations.some(p=>p[2]<horizon+180*sc))refreshPlate(stagePose,diameter);
+  renderLit(mid[0],mid[1],sc,stations.some(p=>p[2]>horizon-85*sc));
   spot(lamp,64,.55+.07*sin(age*12),'255,167,62');
   const foot=world(times(unit(add(lamp,center,-1)),R+.7));
   spot(foot,47,.27*sat(1-abs(hypot(...add(lamp,center,-1))-radius)/(145*sc)),'255,193,101');
