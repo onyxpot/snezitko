@@ -147,6 +147,7 @@ float noise(vec3 p){
  return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
  mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
+uniform vec3 rearLampPosition;
 float contact(vec3 n){
  vec2 uv=gl_FragCoord.xy/viewport;
  float angle=0.,shadow=0.;
@@ -259,6 +260,12 @@ void main(){
  vec3 skyFill=mix(vec3(.10,.112,.156),vec3(.32,.44,.67),n.y*.5+.5);
  vec3 light=skyFill*ao+vec3(.91,.957,1.08)*vis*direct+vec3(.36,.52,.76)*rim*ao
   +vec3(3.6,1.83,.56)*lampGlow*(.14+warm);
+ // Rear brass lantern lights nearby cargo only, in the same model units.
+ vec3 rear=(rearLampPosition-P)/origin.z;
+ float range2=dot(rear,rear);
+ float aft=(1.-smoothstep(2304.,8464.,range2))/(1.+range2/760.);
+ vec3 aftDir=rear*inversesqrt(max(range2,.01));
+ light+=vec3(3.25,1.46,.39)*aft*(.09+max(0.,dot(n,aftDir)));
  vec3 color=albedo*light*mix(.68,1.,ao);
  color+=skin*albedo*vec3(.34,.098,.047)*(.5+direct)*(1.-.6*vis);
  float rough=.64-.4*metal-.24*leather-.35*wood-.51*eye-.51*glass+.04*grain;
@@ -273,6 +280,8 @@ void main(){
  color+=vis*pow(h,power)*(.048+.043*power)*fresnel*face;
  color+=vec3(2.4,1.34,.53)*fresnel*lampGlow*pow(max(0.,dot(R,normalize(ll))),power*.31)*3.;
  color+=vec3(.35,.47,.68)*pow(1.-nv,2.4)*(rim+.1)*(.32*fur+.38*cloth)*ao;
+ color+=vec3(1.82,.81,.21)*fresnel*aft*pow(max(0.,dot(R,aftDir)),power*.32);
+ if(glass>.5&&range2<265.)color+=vec3(2.1,1.05,.26)*(.52+.48*nv);
  color+=snow*vec3(.11,.16,.25)*ao;
  if(glass>.5)color+=vec3(1.95,.67,.085)*(.32+nv)+fresnel;
  if(round(paint.a)==2.)color=paint.rgb*vec3(3.9,3.1,1.9);
@@ -335,6 +344,335 @@ function refreshPlate(pose,diameter){
  }
  gl.uniform3f(platePose,pose.a/diameter,pose.b/diameter,plateStamp&&!plateBlocked?1:0)
 }
+// Fixed Bank.raw coordinates in globe radii. Use after bank.js has loaded.
+// Interleaved XYZ / material, unindexed, two-sided. Build once per scene.
+function castleProxy(){
+ const out=new Float32Array(12*100000);
+ let size=0;
+ function tri(a,b,c,kind){
+  for(const p of [a,b,c]){
+   out[size++]=p[0];out[size++]=p[1];out[size++]=p[2];out[size++]=kind;
+  }
+ }
+ const N=bankSize,step=2/N,grid=Array.from(bankHeight,(v,i)=>[
+  ((i%N)+.5)*step-1,(Math.floor(i/N)+.5)*step-1,.005*v-.5
+ ]);
+ function ground(a,b,c){
+  const high=Math.max(a[2],b[2],c[2]),low=Math.min(a[2],b[2],c[2]);
+  const x=a[0],y=a[1];
+  const tower=high>.305||(high>.135&&(x-.47)**2+(y-.115)**2<.003);
+  const kind=tower?5:high-low>.043?2:high<-.091||high<-.048&&x<.11&&x>-.18&&y>-.17&&y<.18?1:3;
+  tri(a,b,c,kind)
+ }
+ for(let j=0;j<N-1;j++)for(let i=0;i<N-1;i++){
+  const k=j*N+i,a=grid[k],b=grid[k+1],c=grid[k+N],d=grid[k+N+1];
+  if(a[0]*a[0]+a[1]*a[1]>.965**2)continue;
+  if(Math.abs(a[2]-d[2])<Math.abs(b[2]-c[2])){ground(a,b,d);ground(a,d,c)}
+  else{ground(a,b,c);ground(d,c,b)}
+ }
+ // Visual hull of textured canopies from multiple views, 0.03 R lattice.
+ // Each record is z,y,start,end. Empty space below each crown is preserved.
+ const runs=atob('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CQ0NFAkNJzQJDgwUCQ4mNgkPDBUJDyU3CRALFQkQJTgJEQsVCRElOQkSCxQJEigqCRIsOgkTChQJEygqCRMtOgkUChQJFCgqCRQuOwkVChQJFSorCRUuOwkWChMJFiotCRYvOwkXChMJFyo7CRgKEQkYKzoJGQoPCRkvOQkaCwwJGjE5CRsyOAkcNDUJIzc4CSQ2OwklNTwJJjU9CSc1PgkoNj4JKTc+CSo4PgkrOT0JLDk8CS0vMgktMzQJLiwwCS4zNAkvLC8JMCsvCTEsLQoILC4KCSgyCgonNAoLJjUKDCY2Cg0OEgoNJjcKDg0TCg4mOAoPDBMKDyU5ChAMEwoQJTkKEQsUChEnKAoRKjoKEgsUChIoKQoSLDoKEwsUChMsOwoUCxMKFC07ChUKEwoVLjwKFgoTChYuPAoXChIKFy08ChgLEAoYKywKGC47ChkuOgoaLzoKGzA5ChwyNwokODoKJTc8CiY3PQonNz0KKDc+Cik4PgoqOT0KKzk9CwgsLwsJKjMLCic0CwsmNgsMJjcLDSY4Cw4mOQsPDxELDyY6CxAOEQsQJzoLEQ0SCxEpOgsSDBILEis7CxMMEgsTKzsLFAsSCxQsOwsVCxILFS08CxYLEgsWLTwLFw4PCxctPAsYLjsLGS87CxovOgsbMDkLHDI4Cyc6PAsoOT0LKTk8Cyo6PAwILDAMCSo0DAooNQwLJzYMDCY3DA0mOAwOJjkMDyc6DBAnOgwRKDsMEik7DBMqOwwULDwMFSw8DBYsPAwXLTwMGC87DBkwOwwaMToMGzI6DBw4OQ0ILDANCSkzDQooNQ0LJjYNDCY3DQ0mOA0OJjkNDyY6DRAmOg0RJzsNEig7DRMqOw0ULDsNFS08DRYuPA0XLzsNGDE7DRkzOg0aNDoOCSkxDgomNA4LJjYODCY3Dg0mOA4OJjkODyY6DhAmMA4QMjoOEScvDhEyOg4SKC4OEjE7DhMrLQ4TMTsOFDE7DhUyOw4WMjsOFzI7DhgzOg4ZNzkPCSkuDwonMQ8LJjIPDCY2Dw0mNw8OJjEPDjQ4Dw8nLw8PNDkPECcuDxAzOg8RKC0PETM6DxIqKw8SMzoPEzI7DxQyOw8VMzsPFjM6Dxc0OhAKKS0QCyguEAwnLhANJy4QDictEA8oLBAPNjgQEDU5EBE1ORASNDoQEzM6EBQzORAVMzkQFjQ5');
+ const W=67,H=67,D=21,S=W*H,bits=new Uint8Array(S*D);
+ for(let i=0;i<runs.length;i+=4){
+  const off=runs.charCodeAt(i)*S+runs.charCodeAt(i+1)*W;
+  bits.fill(1,off+runs.charCodeAt(i+2),off+runs.charCodeAt(i+3))
+ }
+ const cells=new Array(bits.length),dirs=[1,W,S];
+ // Dual grid: one vertex at the mean of the crossing edge midpoints.
+ for(let z=0;z<D-1;z++)for(let y=0;y<H-1;y++)for(let x=0;x<W-1;x++){
+  const i=x+y*W+z*S;
+  const sum=bits[i]+bits[i+1]+bits[i+W]+bits[i+W+1]+bits[i+S]+bits[i+S+1]+bits[i+S+W]+bits[i+S+W+1];
+  if(!sum||sum===8)continue;
+  let sx=0,sy=0,sz=0,n=0;
+  for(let corner=0;corner<8;corner++){
+   const a=corner&1,b=(corner>>1)&1,c=corner>>2,k=i+a+b*W+c*S;
+   if(!a&&bits[k]!==bits[k+1]){sx+=.5;sy+=b;sz+=c;n++}
+   if(!b&&bits[k]!==bits[k+W]){sx+=a;sy+=.5;sz+=c;n++}
+   if(!c&&bits[k]!==bits[k+S]){sx+=a;sy+=b;sz+=.5;n++}
+  }
+  cells[i]=[-.995+.03*(x+sx/n),-.995+.03*(y+sy/n),-.32+.03*(z+sz/n)];
+  for(let axis=0;axis<3;axis++){
+   if(bits[i]===bits[i+dirs[axis]])continue;
+   const u=dirs[(axis+1)%3],v=dirs[(axis+2)%3];
+   const p=cells[i],q=cells[i-u],r=cells[i-u-v],s=cells[i-v];
+   if(bits[i]){tri(p,q,r,4);tri(p,r,s,4)}else{tri(p,s,r,4);tri(p,r,q,4)}
+  }
+ }
+ // Sparse trunk cores reach from the ground to the thickest crown sections.
+ const stems=[0.265, -0.635, -0.152, 0.025, 0.595, -0.455, -0.147, 0.04, -0.605, -0.425, -0.362, -0.125, -0.635, -0.185, -0.417, -0.185, -0.665, 0.025, -0.437, -0.185, 0.745, 0.205, -0.242, -0.08, 0.385, 0.535, -0.342, -0.185];
+ for(let i=0;i<stems.length;i+=4){
+  const point=(k,h)=>[stems[i]+(.009-.004*h)*Math.cos(k*Math.PI/3),stems[i+1]+(.009-.004*h)*Math.sin(k*Math.PI/3),stems[i+2+h]];
+  for(let j=0;j<6;j++){
+   const a=point(j,0),b=point(j+1,0),c=point(j,1),d=point(j+1,1);
+   tri(a,b,c,4);tri(d,c,b,4)
+  }
+ }
+ if(size>out.length)throw Error('castleProxy capacity');
+ const f=.37646,dist=3.46,focal=f*dist;
+ function toView(shown){
+  const a=Math.atan2(-84,117)-shown*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+  // Off-axis principal point. After projection use u=.5+X/w, v=.4576-Y/w.
+  const col=(x,y,z,t)=>{
+   const right=c*x+s*y,front=-s*x+c*y,h=z+.105*t;
+   const d=.965926*front+.258819*h,up=.965926*h-.258819*front;
+   return [f*right,f*up-.0424*(t-d/dist),f*d,t]
+  };
+  return new Float32Array([...col(1,0,0,0),...col(0,1,0,0),...col(0,0,1,0),...col(0,0,0,1)])
+ }
+ return {vertices:out.subarray(0,size),toView,focal}
+}
+
+// The glass mask only needs the upper hemisphere. Use a separate, tightly
+// cropped copy of the active view for the castle down to the lower roofs.
+const townMap=gl.createTexture(),townCanvas=document.createElement('canvas');
+townCanvas.width=768;townCanvas.height=512;
+const townCtx=townCanvas.getContext('2d',{alpha:false});
+gl.activeTexture(gl.TEXTURE3);
+gl.bindTexture(gl.TEXTURE_2D,townMap);
+for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+for(const axis of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,axis,gl.LINEAR);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,768,512);
+gl.activeTexture(gl.TEXTURE0);
+let townView='',townBlocked=false;
+function townReady(){
+ if(townBlocked||plateBlocked||!plateStamp)return false;
+ if(townView===plateStamp)return true;
+ const poster=$('first'),image=poster.hidden?$('castle'):poster;
+ const w=image===poster?image.naturalWidth:image.width;
+ if(!w)return false;
+ try{
+  townCtx.drawImage(image,.11*w,.222*w,.78*w,.52*w,0,0,768,512);
+  gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,townMap);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,townCanvas);
+  townView=plateStamp;
+ }catch(e){townBlocked=true;return false}
+ finally{gl.activeTexture(gl.TEXTURE0)}
+ return true
+}
+// The snow bank is fixed. Only the displayed camera, never the requested
+// frame or a separately interpolated angle, defines this projection.
+const wash=(()=>{
+ const mapW=768,mapH=512,shadeSize=768;
+ let terrain,segments=0;
+ const vecProgram=(vs,fs)=>{
+  const p=gl.createProgram();
+  for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+   const shader=gl.createShader(type);
+   gl.shaderSource(shader,'#version 300 es\nprecision highp float;\n'+src);gl.compileShader(shader);
+   if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+   gl.attachShader(p,shader);gl.deleteShader(shader)
+  }
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+  const loc={};
+  return {p,u:k=>loc[k]||(loc[k]=gl.getUniformLocation(p,k))}
+ };
+ const coord=`
+ uniform vec3 light;
+ uniform mat3 lampBasis;
+ const float spread=1.36,nearS=.055,C=3.6/(3.6-nearS);
+ vec4 lampClip(vec3 site){
+  vec3 q=lampBasis*(site-light);
+  return vec4(q.xy/spread,(2.*C-1.)*q.z-2.*C*nearS,q.z);
+ }
+ `;
+ const shadow=vecProgram(coord+`
+ layout(location=0) in vec4 vertex;
+ void main(){gl_Position=lampClip(vertex.xyz);}`,`void main(){}`);
+ const receivers=vecProgram(`
+ layout(location=0) in vec4 vertex;
+ uniform vec2 axes;
+ out vec3 site;
+ flat out float kind;
+ void main(){
+  site=vertex.xyz;kind=vertex.w;
+  float x=dot(axes,site.xy),y=dot(vec2(-axes.y,axes.x),site.xy);
+  float z=site.z+.105;
+  float depth=.965926*y+.258819*z,up=.965926*z-.258819*y;
+  float w=1.-depth/3.46;
+  vec2 clip=vec2(.37646*x,-.37646*up+.018*w)/vec2(.39,.26);
+  gl_Position=vec4(clip,-.6*depth,w);
+ }`,coord+`
+ in vec3 site;
+ flat in float kind;
+ uniform vec3 eye;
+ uniform highp sampler2DShadow canopy;
+ out vec4 result;
+ const vec2 disk[12]=vec2[](vec2(.08,.14),vec2(-.34,.08),vec2(.25,-.36),vec2(.29,.44),
+  vec2(-.56,-.27),vec2(.64,-.08),vec2(-.3,.63),vec2(-.18,-.76),vec2(.68,.53),
+  vec2(-.90,.21),vec2(.49,-.80),vec2(.05,.97));
+ float visibility(vec3 n,float incidence){
+  vec3 D=site-light;
+  vec3 q=lampBasis*D;
+  if(q.z<=nearS)return 0.;
+  vec2 uv=.5+.5*q.xy/(q.z*spread);
+  if(max(abs(uv.x-.5),abs(uv.y-.5))>.493)return 0.;
+  // Stable disk in lamp space. Offset depth along the receiver plane for
+  // every comparison, so the far edge of a sloped roof does not shadow itself.
+  vec3 N=lampBasis*n;
+  float slope=dot(q,N);
+  vec2 plane=-N.xy*(2.*spread*q.z*q.z)/min(-.08,slope);
+  float bias=.0028+.0025*q.z+.002*(1.-incidence);
+  float blur=.0040+.0034*smoothstep(.22,1.35,q.z);
+  float sum=0.;
+  for(int j=0;j<12;j++){
+   vec2 offset=disk[j]*blur;
+   float d=max(.06,q.z+clamp(dot(offset,plane),-.045,.045)-bias);
+   sum+=texture(canopy,vec3(uv+offset,C*(1.-nearS/d)));
+  }
+  return sum/12.;
+ }
+ void main(){
+  vec3 normal=normalize(cross(dFdx(site),dFdy(site)));
+  if(dot(normal,eye-site)<0.)normal=-normal;
+  vec3 L=light-site;
+  vec3 wi=normalize(L);
+  float incidence=max(0.,dot(wi,normal));
+  float tree=1.-smoothstep(.15,.55,abs(kind-4.));
+  float ground=1.-smoothstep(.15,.55,abs(kind-1.));
+  float visible=visibility(normal,incidence);
+  // A crown scatters a little skylight through its outer needles.
+  float diffuse=mix(.11+.89*incidence,.40+.54*incidence,tree);
+  float cone=smoothstep(.02,.53,wi.z);
+  float energy=cone*(.273+.727*max(0.,wi.z))*1.01/(.374+dot(L,L));
+  float direct=min(1.,energy*diffuse*(1.+.47*ground+.42*tree));
+  result=vec4(direct*visible,direct,kind*.1,1.);
+ }`);
+ const compose=vecProgram(`
+ uniform mat2 map;
+ uniform vec2 centre;
+ out vec2 st;
+ void main(){
+   st=vec2(gl_VertexID&1,gl_VertexID>>1);
+   vec2 uv=vec2(.11,.222)+st*vec2(.78,.52);
+   gl_Position=vec4(centre+map*vec2(uv.x-.5,.4576-uv.y),0.,1.);
+ }`,`
+ uniform sampler2D plate, irradiance;
+ uniform float strength;
+ in vec2 st;
+ out vec4 result;
+ void main(){
+   vec2 uv=vec2(.11,.222)+st*vec2(.78,.52);
+   vec3 base=texture(plate,st).rgb;
+   float lum=dot(base,vec3(.265,.655,.080));
+   vec2 c=uv-vec2(.5,.4576);
+   // Feather within the actual painted rim, away from black sky and stand.
+   float mask=1.-smoothstep(.355,.381,length(c));
+   mask*=smoothstep(.227,.249,uv.y)*(1.-smoothstep(.696,.738,uv.y));
+   mask*=1.-smoothstep(.865,.992,lum);
+   if(mask<.001)discard;
+   const vec2 dx=vec2(1.38/768.,0.),dy=vec2(0.,1.38/512.);
+   vec4 layer=texture(irradiance,st);
+   vec4 blur=(texture(irradiance,st+dx)+texture(irradiance,st-dx)+texture(irradiance,st+dy)+texture(irradiance,st-dy))*.25;
+   vec4 wide=(texture(irradiance,st+dx+dy)+texture(irradiance,st+dx-dy)+texture(irradiance,st-dx+dy)+texture(irradiance,st-dx-dy))*.25;
+   vec4 surface=layer*.35+blur*.40+wide*.25;
+   if(surface.a<.02)discard;
+   float kind=surface.b*10./surface.a;
+   float tree=1.-smoothstep(.24,.82,abs(kind-4.));
+   float ground=1.-smoothstep(.25,.67,abs(kind-1.));
+   mask*=smoothstep(.145,.294,lum);
+   float rim=abs(c.x);
+   // Reject sky around sparse tree branches and below the visible snow cap.
+   // Frost brightens the blue sky towards the rim. Use the red channel
+   // of the painted frame to gate the proxy, including the tree boundary.
+   float glassEdge=smoothstep(.285,.384,length(c));
+   float sky=.123+.333*glassEdge;
+   mask*=mix(1.,smoothstep(sky,sky+.085,base.r),smoothstep(.192,.274,rim));
+   mask*=mix(1.,smoothstep(.263,.41,lum),ground*smoothstep(.215,.32,rim));
+   mask*=1.-smoothstep(.681,.735,uv.y+.93*c.x*c.x);
+   float snow=smoothstep(.37,.69,lum);
+   float reflected=surface.r;
+   float influence=reflected*strength*mask;
+   vec3 warm=vec3(1.,.51,.114);
+   vec3 target=base+(1.-base)*warm*(.46+.47*snow+.07*tree);
+   target.b*=1.-.18*snow;
+   target.g*=1.-.038*snow;
+   float weight=min(.73,1.-exp(-1.708*influence));
+   result=vec4(target*weight,weight);
+ }`);
+ const setup=(w,h,unit,lightPass)=>{
+  gl.activeTexture(gl.TEXTURE0+unit);
+  const target=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+  const depth=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,depth);
+  const params=linear=>{
+   for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+   for(const param of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,param,linear?gl.LINEAR:gl.NEAREST);
+  };
+  params(lightPass);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,w,h);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,depth,0);
+  let texture=depth;
+  if(lightPass){
+   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL);
+   gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE)
+  }else{
+   texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);params(true);
+   gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,w,h);
+   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0)
+  }
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Town shadow buffer');
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0);
+  return {target,texture}
+ };
+ const shade=setup(shadeSize,shadeSize,4,true),lightField=setup(mapW,mapH,5,false);
+ gl.useProgram(receivers.p);gl.uniform1i(receivers.u('canopy'),4);
+ gl.useProgram(compose.p);gl.uniform1i(compose.u('plate'),3);gl.uniform1i(compose.u('irradiance'),5);
+ gl.useProgram(program);
+ function buildScene(){
+  const {vertices}=castleProxy();
+  terrain=gl.createVertexArray();gl.bindVertexArray(terrain);
+  const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+  gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+  gl.bindVertexArray(null);segments=vertices.length/4
+ }
+ const norm=v=>{const r=hypot(...v);return v.map(n=>n/r)};
+ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ return (pos,pose,dia,rx,ry,age)=>{
+  if(!plateStamp||plateBlocked)return;
+  const a=pose.a,b=pose.b;
+  const dx=(pos[0]-rx)/dia,dy=(pos[1]-ry)/dia;
+  const x=a*dx-b*dy,y=b*dx+a*dy,z=pos[2]/dia;
+  const gain=(1-smooth((hypot(x,y,z)-.562)/.483))*(1+.019*sin(age*7.19)+.011*sin(age*4.21));
+  if(gain<.002||!townReady()||typeof bankHeight==='undefined')return;
+  if(!terrain)buildScene();
+  // Undo the orbit's off-axis projection. Reproject at Bank.raw's camera
+  // pitch, preserving the emitter's apparent position and the actual depth.
+  const sourceRadius=.39696/hypot(1,.39696*dia/F);
+  const d=z/sourceRadius, lens=1/(1-pos[2]/F), width=(1-d/3.46)/.37646;
+  const X=x*lens*width,V=(y*lens+.0424)*width;
+  const Y=.965926*d-.258819*V,Z=.258819*d+.965926*V-.105;
+  const [ca,sa]=bankAxes();
+  const source=[ca*X-sa*Y,sa*X+ca*Y,Z];
+  const forward=norm([-source[0],-source[1],-.115-Z]);
+  const right=norm(cross(forward,[0,1,0])),up=cross(right,forward);
+  const basis=[0,1,2].flatMap(i=>[right[i],up[i],forward[i]]);
+  gl.bindVertexArray(terrain);
+  for(const prog of [shadow,receivers]){
+   const caster=prog===shadow;
+   gl.useProgram(prog.p);
+   gl.uniform3fv(prog.u('light'),source);gl.uniformMatrix3fv(prog.u('lampBasis'),false,basis);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,caster?shade.target:lightField.target);
+   gl.viewport(0,0,caster?shadeSize:mapW,caster?shadeSize:mapH);
+   if(!caster){
+    gl.uniform2f(prog.u('axes'),ca,sa);
+    gl.uniform3f(prog.u('eye'),-sa*3.3421,ca*3.3421,.7905)
+   }
+   gl.clear(caster?gl.DEPTH_BUFFER_BIT:gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);
+   gl.drawArrays(gl.TRIANGLES,0,segments)
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
+  gl.useProgram(compose.p);gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);
+  gl.uniformMatrix2fv(compose.u('map'),false,[2*dia*a/wd,-2*dia*b/ht,2*dia*b/wd,2*dia*a/ht]);
+  gl.uniform2f(compose.u('centre'),2*(rx-.0006*dia*b)/wd,2*(ry-.0006*dia*a)/ht);
+  gl.uniform1f(compose.u('strength'),gain);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.enable(gl.DEPTH_TEST);gl.useProgram(program)
+ }
+})();
+
 function renderLit(x,y,sc,mirror=false){
  gl.uniform3f(uOrigin,x,y,sc);
  gl.uniform1f(uSpan,410);
@@ -1057,6 +1395,60 @@ function brassLamp(t,side,kick){
  rod('4e2c1cm',[0,-23,0],[0,-20,0],1.2,5.17);ball(bronze,0,-23,0,1.26);
  const centre=at(0,-14,0);pop();return centre
 }
+// Fixed forged arm, two braces and a short pivoting brass pendant.
+// Only the pendant moves. Its world-space centre drives both light passes.
+const uRearLamp=uni('rearLampPosition');
+function sternLantern(t,kick){
+ const patina='644324m',lip='e6ba71m',column='966332m';
+ for(const side of sides){
+  const z=side*12;
+  ball(patina,-98.5,40,z,2.4,2.7,3.8);
+  ball(lip,-100.7,40,z,.65,.95,.95);
+  twig(column,1.52,1.03,[-99,40,z],[-112,40,z],[-118,47,side*3],[-131,43,0],10)
+ }
+ curve(patina,1.8,[-97,28,0],[-107,30,0],[-109,43,0],[-119,44,0],10);
+ curve(brass,1.41,[-119,44,0],[-129,45,0],[-136,45,0],[-136,39,0],10);
+ twig(column,1.03,.59,[-108,36,0],[-111,47,0],[-123,28,0],[-114,34,0],13);
+ ball(lip,-136,39,0,2.26,1.74,2.26);
+ // Small forced swing and a delayed response to a lift. Joint at the hook.
+ const swing=.082*sin(3.57*t-.48)+.018*sin(2.12*t)+.088*kick;
+ push(-136,39,0,swing,0,.026*sin(2.83*t+.31));
+ for(let i=0;i<2;i++){
+  const y=-3.05-i*4.01;
+  push(0,y,0,0,i*PI*.5);
+  for(let j=0;j<10;j++){
+   const loop=a=>[1.46*cos(a),2.51*sin(a),0];
+   rod(brass,loop(tau*j/10),loop(tau*(j+1)/10),.45)
+  }
+  pop()
+ }
+ push(0,-90,0);
+ const post=(c,y,h,a,b=a)=>rod(c,[0,y,0],[0,y+h,0],a,b);
+ post(patina,45,3.7,3.5,8.7);
+ ball(brass,0,45,0,4.1,.94,4.1);
+ ball('f6ae57g',0,44.5,0,2.9,1.01,2.9);
+ post(brass,47,1.9,8.8,9.3);
+ ball(lip,0,49,0,9.6,.95,9.6);
+ // Tapered amber glazing, broad light inside a dark brass lattice.
+ post('ec9535g',49,18,7.44,8.16);
+ const centre=at(0,58,0);
+ for(let i=0;i<8;i++){
+  const a=tau*(i+.5)/8,c=cos(a),s=sin(a);
+  const point=(r,y)=>[r*c,y,r*s];
+  rod(patina,point(7.7,49),point(8.42,67),.65,.71);
+  for(const y of [50,66])ball(brass,...point(y===50?7.8:8.5,y),.91);
+  rod(brass,point(10.3,68.6),point(3.2,75.2),.42,.25);
+  ball('dfe6efs',...point(7.42,71.8),1.54,.56,1.49)
+ }
+ post(patina,66.8,1.6,10.05,10.79);
+ ball(lip,0,68.5,0,11.02,.92,11.02);
+ post(column,68.6,6.6,10.23,3.0);
+ post(patina,75,2.3,3.24,2.71);
+ ball(brass,0,77.4,0,3.65,1.04,3.65);
+ ball(lip,0,79.7,0,1.83,2.71,1.83);
+ pop();pop();
+ return centre
+}
 function coach(t,kick){
  form(lacquer,'711427w');form(lining,'3f1e1ak');
  form(coaming,bronze);form(beads,inlay);form(toe,'512c1bw');form(fineEdge,brass);
@@ -1079,7 +1471,7 @@ function coach(t,kick){
  wrappedBox(-57,57,-8,12,11,12,'19493ac',brass,-.1,.13);
  wrappedBox(-84,58,8,13,11,12,'962d22c',inlay,.1,-.12);
  wrappedBox(-74,77,2,10,8,10,'20364cc',brass,-.1,.18);
- return {hands,lamp}
+ return {hands,lamp,rearLamp:sternLantern(t,kick)}
 }
 
 // Coloured swept surfaces. Geometry and vertex colours are shared by all
@@ -1840,7 +2232,7 @@ const orbitFrame=(()=>{
   reinSound(project(stations[0])[0]/wd*2-1,visible(stations[0])?.93:.61);
   const couplings=[at(79,2,-33),at(79,2,33)];
   const guides=[reinGuide(0),reinGuide(1)];
-  const {hands,lamp}=coach(age,recoil(.39));
+  const {hands,lamp,rearLamp}=coach(age,recoil(.39));
   let previous=hands,trace=couplings;
   for(let pair=0;pair<3;pair++){
    const bits=[],hitch=[];
@@ -1868,10 +2260,16 @@ const orbitFrame=(()=>{
   // Offset only the optical sphere, in the rotating stage's coordinates.
   const opticalEdge=diameter*.39696;
   const opticalRadius=opticalEdge/hypot(1,opticalEdge/F);
-  gl.uniform4f(glassLoc,rx-.0006*diameter*stagePose.b,ry-.0006*diameter*stagePose.a,opticalRadius,mid[2]);gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);
+  gl.uniform4f(glassLoc,rx-.0006*diameter*stagePose.b,ry-.0006*diameter*stagePose.a,opticalRadius,mid[2]);gl.uniform1f(uAlpha,opacity);gl.uniform3fv(uLamp,lamp);gl.uniform3fv(uRearLamp,rearLamp||lamp);
   const horizon=radius*radius/F;
-  if(stations.some(p=>p[2]<horizon+180*sc))refreshPlate(stagePose,diameter);
+  refreshPlate(stagePose,diameter);
+  wash(rearLamp,stagePose,diameter,rx,ry,age);
   renderLit(mid[0],mid[1],sc,stations.some(p=>p[2]>horizon-85*sc));
+  // The aft source stays in world space for the castle lighting pass.
+  const [aftX,aftY]=project(rearLamp);
+  const rimDistance=hypot(aftX-wd*.5-rx,aftY-ht*.5+ry)-edge;
+  const clearGlass=max(smooth((rearLamp[2]-radius*radius/F)/(72*sc)),smooth(rimDistance/(36*sc)));
+  if(clearGlass>0)spot(rearLamp,56,.51*clearGlass,'255,162,55');
   spot(lamp,64,.55+.07*sin(age*12),'255,167,62');
   const foot=world(times(unit(add(lamp,center,-1)),R+.7));
   spot(foot,47,.27*sat(1-abs(hypot(...add(lamp,center,-1))-radius)/(145*sc)),'255,193,101');
