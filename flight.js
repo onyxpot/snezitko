@@ -148,6 +148,76 @@ float noise(vec3 p){
  mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
 uniform vec3 rearLampPosition;
+uniform vec3 otherBow, coachOrigin;
+uniform mat3 toCoach, toPane[3];
+
+// A ray crosses a tapered octagonal cage. The actual posts on the aft
+// pendant sit half a bay further around than those on the bow pendants.
+float opening(vec3 d,bool aft){
+ float r=max(length(d.xz),.001),slope=d.y/r;
+ float lip=aft?(d.y>0.?10.05:9.6):(d.y>0.?6.8:5.7);
+ float height=aft?(d.y>0.?8.8:9.):6.;
+ float cap=1.-smoothstep(height-1.6,height+1.55,abs(slope)*min(lip,r));
+ vec2 q=abs(d.xz/r);
+ // Distance from the ray to the nearest of the eight post axes.
+ float side=min(min(q.x,q.y),abs(q.x-q.y)*.707107);
+ if(aft)side=abs(.382683*max(q.x,q.y)-.92388*min(q.x,q.y));
+ float radius=(aft?8.06:5.18)/max(.7,1.-slope*(aft?.04:.05833));
+ float post=aft?.68:.37;
+ float blur=post*(.55+1.35*smoothstep(radius,radius*6.,r));
+ float bar=smoothstep(radius-.45,radius+.6,r)*(1.-smoothstep(post-blur,post+blur,radius*side));
+ return cap*(1.-bar*mix(.84,.49,smoothstep(radius,radius*5.,r)));
+}
+
+// Segment tests in the sleigh's local coordinates. Intersect the raised
+// end bulkhead, then test the two gathered sacks behind the rear coaming.
+float blockedSack(vec3 a,vec3 ray,float z){
+ vec3 radii=vec3(21.,32.,15.);
+ vec3 p=(a-vec3(-71.,18.,z))/radii,v=ray/radii;
+ float t=clamp(-dot(p,v)/max(dot(v,v),.001),0.,1.);
+ return (1.-smoothstep(.76,1.08,length(p+t*v)))*(1.-smoothstep(.83,1.,t));
+}
+float hullPass(vec3 a,vec3 ray,bool aft){
+ float signX=aft?-1.:1.,along=-signX*ray.x;
+ if(along<.01)return 1.;
+ // The end rises outwards with height. Use the same linear taper
+ // and eighth-power corner section as coachContour, leaving the
+ // thin lacquer relief and its raised trim on the illuminated side.
+ float end=aft?98.5:84.5;
+ float t=clamp((signX*a.x-end)/along,0.,1.);
+ vec3 hit=a+ray*t;
+ float level=clamp((hit.y+22.5)/(aft?64.:48.),0.,1.);
+ float halfWidth=35.+3.*level+2.7*sin(3.141593*level);
+ float z2=min(abs(hit.z)/halfWidth,1.);z2*=z2;
+ float z8=z2*z2*z2*z2;
+ float inset=(85.5+6.*level)*(1.-pow(max(.0001,1.-z8),.125));
+ end-=(aft?8.:4.)*(1.-level)+inset;
+ t=clamp((signX*a.x-end)/along,0.,1.);
+ hit=a+ray*t;
+ float k=max(0.,1.-inset/91.5);
+ float crest=-4.+(aft?48.:32.*k)*k*k*k*k;
+ float pen=1.1+min(3.,.048*along*(1.-t));
+ float bulkhead=smoothstep(.9,4.2,along*(1.-t))
+   *(1.-smoothstep(halfWidth-pen,halfWidth+pen,abs(hit.z)))
+   *smoothstep(-26.-pen,-26.+pen,hit.y)*(1.-smoothstep(crest-pen,crest+pen,hit.y));
+ float through=1.-bulkhead;
+ if(aft&&along>45.)through*=(1.-blockedSack(a,ray,-16.))*(1.-blockedSack(a,ray,16.));
+ return through;
+}
+vec3 localLamp(vec3 source,mat3 axes,bool aft,vec3 n,vec3 R,vec3 diffuse,vec3 spec,float power){
+ vec3 ray=P-source,d=axes*ray;
+ float dist2=dot(d,d);
+ if(dist2>14400.)return vec3(0.);
+ float openingWeight=opening(d,aft);
+ if(openingWeight<=0.)return vec3(0.);
+ float pass=openingWeight*hullPass(toCoach*(source-coachOrigin),toCoach*ray,aft);
+ vec3 L=-ray*inversesqrt(max(dot(ray,ray),1e-8));
+ float incidence=max(0.,dot(n,L));
+ float falloff=(1.-smoothstep(aft?3600.:6400.,aft?9604.:14400.,dist2))/(1.+dist2/(aft?810.:775.));
+ float highlight=pow(max(0.,dot(R,L)),min(power*.30,72.));
+ vec3 radiance=aft?vec3(3.96,1.88,.55):vec3(3.54,1.75,.50);
+ return radiance*pass*falloff*(diffuse*(.075+.98*incidence)+incidence*spec*highlight*1.14);
+}
 float contact(vec3 n){
  vec2 uv=gl_FragCoord.xy/viewport;
  float angle=0.,shadow=0.;
@@ -251,21 +321,11 @@ void main(){
  if(max(abs(shadowPos.x),abs(shadowPos.y))>.996)vis=1.;
  float ao=contact(n);
  float nv=clamp(dot(n,v),0.,1.);
- vec3 ll=(lamp-P)/origin.z;
- float lampGlow=1./(1.+dot(ll,ll)/980.);
- float warm=max(0.,dot(n,normalize(ll)));
  float wrap=.24*skin+.39*fur+.09*cloth;
  float direct=max(0.,dot(n,l)+wrap)/(1.+wrap);
  float rim=max(0.,dot(n,normalize(vec3(.59,.43,-.65))));
  vec3 skyFill=mix(vec3(.10,.112,.156),vec3(.32,.44,.67),n.y*.5+.5);
- vec3 light=skyFill*ao+vec3(.91,.957,1.08)*vis*direct+vec3(.36,.52,.76)*rim*ao
-  +vec3(3.6,1.83,.56)*lampGlow*(.14+warm);
- // Rear brass lantern lights nearby cargo only, in the same model units.
- vec3 rear=(rearLampPosition-P)/origin.z;
- float range2=dot(rear,rear);
- float aft=(1.-smoothstep(2304.,8464.,range2))/(1.+range2/760.);
- vec3 aftDir=rear*inversesqrt(max(range2,.01));
- light+=vec3(3.25,1.46,.39)*aft*(.09+max(0.,dot(n,aftDir)));
+ vec3 light=skyFill*ao+vec3(.91,.957,1.08)*vis*direct+vec3(.36,.52,.76)*rim*ao;
  vec3 color=albedo*light*mix(.68,1.,ao);
  color+=skin*albedo*vec3(.34,.098,.047)*(.5+direct)*(1.-.6*vis);
  float rough=.64-.4*metal-.24*leather-.35*wood-.51*eye-.51*glass+.04*grain;
@@ -278,15 +338,31 @@ void main(){
  vec3 reflection=sky(R)*fresnel*(.32+.7*metal+.36*eye+.37*wood+.21*leather)*ao;
  color=mix(color,color*.23,metal)+reflection;
  color+=vis*pow(h,power)*(.048+.043*power)*fresnel*face;
- color+=vec3(2.4,1.34,.53)*fresnel*lampGlow*pow(max(0.,dot(R,normalize(ll))),power*.31)*3.;
  color+=vec3(.35,.47,.68)*pow(1.-nv,2.4)*(rim+.1)*(.32*fur+.38*cloth)*ao;
- color+=vec3(1.82,.81,.21)*fresnel*aft*pow(max(0.,dot(R,aftDir)),power*.32);
- if(glass>.5&&range2<265.)color+=vec3(2.1,1.05,.26)*(.52+.48*nv);
+ if(glass<.5&&lamp.x>-9000.){
+  float x=(toCoach*(P-coachOrigin)).x;
+  vec3 diffuse=albedo*mix(.68,1.,ao)*mix(1.,.23,metal);
+  if(x> -26.&&x<236.)color+=localLamp(lamp,toPane[0],false,n,R,diffuse,fresnel,power)
+        +localLamp(otherBow,toPane[1],false,n,R,diffuse,fresnel,power);
+  else if(x< -26.&&x> -251.)color+=localLamp(rearLampPosition,toPane[2],true,n,R,diffuse,fresnel,power);
+ }
  color+=snow*vec3(.11,.16,.25)*ao;
- if(glass>.5)color+=vec3(1.95,.67,.085)*(.32+nv)+fresnel;
  if(round(paint.a)==2.)color=paint.rgb*vec3(3.9,3.1,1.9);
  vec3 mapped=color*(2.03*color+.13)/(color*(2.27*color+.61)+.14);
  color=mix(color/(1.+.5*color),mapped,.44);
+ // Restrict the luminous core to actual glass fragments. Keep headroom
+ // at the centre, with amber falloff at the two rims and grazing angles.
+ if(glass>.5){
+  vec3 a=toPane[0]*(P-lamp),b=toPane[1]*(P-otherBow),c=toPane[2]*(P-rearLampPosition);
+  bool aft=dot(c,c)<265.;
+  vec3 d=aft?c:(dot(a,a)<dot(b,b)?a:b);
+  float paneHeight=abs(d.y)/(aft?9.:6.);
+  float core=(1.-.78*smoothstep(.16,1.,paneHeight))*(.25+.75*nv);
+  if(aft&&d.y< -11.)core=.24*nv;
+  vec3 tint=aft?mix(vec3(.991,.832,.309),vec3(.998,.982,.584),core)
+               :mix(vec3(.988,.66,.193),vec3(.998,.868,.398),core);
+  color=tint+vec3(0.,.022,.028)*fresnel;
+ }
  float coverage=alpha*transmission;
  if(Q.z < -9900.){
   coverage*=.79*(1.-.74*smoothstep(.35,1.,abs(Q.y)))*(1.-smoothstep(.59,1.,Q.x));
@@ -1373,6 +1449,30 @@ function sideCarving(sign){
  }
  ball(brass,103,-17,0,1.86);ball(brass,-113,-34,0,1.4);pop()
 }
+// The translucent air sits on the existing layer underneath the opaque
+// model. Orient it to the projected cage and fade under the broad caps.
+const paneUp=[];
+function paneAir(index,p,project,eye,amount){
+ const up=paneUp[index],aft=index===2;
+ const [x,y]=project(p),[u,v]=project([p[0]+up[0],p[1]+up[1],p[2]+up[2]]);
+ const dx=eye[0]-p[0],dy=eye[1]-p[1],dz=F-p[2];
+ const scale=hypot(...up),cosine=abs(dx*up[0]+dy*up[1]+dz*up[2])/(scale*hypot(dx,dy,dz));
+ const open=1.-smooth((cosine-.42)/.45);
+ if(open<=0)return;
+ const spread=(aft?52:42)*scale*F/dz;
+ h.save();h.translate(x,y);h.rotate(Math.atan2(v-y,u-x));h.scale(.68,1);
+ lightSpot(0,0,spread,amount*open,'255,167,67');
+ h.restore()
+}
+const paneLoc=[0,1,2].map(i=>uni('toPane['+i+']'));
+const uOtherBow=uni('otherBow'),uCoachAxes=uni('toCoach'),uCoachOrigin=uni('coachOrigin');
+// Upload the inverse of the current rigid pose, including its uniform scale.
+// GLSL reads columns, M stores rows. This transpose follows the swing exactly.
+function lampAxes(loc,index){
+ if(index!==undefined)paneUp[index]=[M[1],M[5],M[9]];
+ const k=1/(M[0]*M[0]+M[1]*M[1]+M[2]*M[2]);
+ gl.uniformMatrix3fv(loc,false,[M[0]*k,M[1]*k,M[2]*k,M[4]*k,M[5]*k,M[6]*k,M[8]*k,M[9]*k,M[10]*k])
+}
 function brassLamp(t,side,kick){
  const z=side*33;
  curve(copperTrim,1.06,[82,18,z],[86,42,z],[111,44,z],[105,32,z],15);
@@ -1393,7 +1493,10 @@ function brassLamp(t,side,kick){
  }
  ball(brass,0,-20,0,5.7,.77,5.7);
  rod('4e2c1cm',[0,-23,0],[0,-20,0],1.2,5.17);ball(bronze,0,-23,0,1.26);
- const centre=at(0,-14,0);pop();return centre
+ const centre=at(0,-14,0);
+ const index=side<0?0:1;lampAxes(paneLoc[index],index);
+ if(side>0)gl.uniform3fv(uOtherBow,centre);
+ pop();return centre
 }
 // Fixed forged arm, two braces and a short pivoting brass pendant.
 // Only the pendant moves. Its world-space centre drives both light passes.
@@ -1431,7 +1534,7 @@ function sternLantern(t,kick){
  ball(lip,0,49,0,9.6,.95,9.6);
  // Tapered amber glazing, broad light inside a dark brass lattice.
  post('ec9535g',49,18,7.44,8.16);
- const centre=at(0,58,0);
+ const centre=at(0,58,0);lampAxes(paneLoc[2],2);
  for(let i=0;i<8;i++){
   const a=tau*(i+.5)/8,c=cos(a),s=sin(a);
   const point=(r,y)=>[r*c,y,r*s];
@@ -1450,6 +1553,7 @@ function sternLantern(t,kick){
  return centre
 }
 function coach(t,kick){
+ lampAxes(uCoachAxes);gl.uniform3fv(uCoachOrigin,at(0,0,0));
  form(lacquer,'711427w');form(lining,'3f1e1ak');
  form(coaming,bronze);form(beads,inlay);form(toe,'512c1bw');form(fineEdge,brass);
  form(edgeSnow,'d7e3eds');
@@ -1462,16 +1566,16 @@ function coach(t,kick){
  }
  ball('60301fk',0,24,0,6.4,6,31);pop();
  const hands=santa(t,kick);
- let lamp;
+ let lamp,starboard;
  for(const sign of sides){
   giftSack(sign,t);sideCarving(sign);
   const centre=brassLamp(t,sign,kick);
-  if(sign===-1)lamp=centre
+  if(sign===-1)lamp=centre;else starboard=centre
  }
  wrappedBox(-57,57,-8,12,11,12,'19493ac',brass,-.1,.13);
  wrappedBox(-84,58,8,13,11,12,'962d22c',inlay,.1,-.12);
  wrappedBox(-74,77,2,10,8,10,'20364cc',brass,-.1,.18);
- return {hands,lamp,rearLamp:sternLantern(t,kick)}
+ return {hands,lamp,starboard,rearLamp:sternLantern(t,kick)}
 }
 
 // Coloured swept surfaces. Geometry and vertex colours are shared by all
@@ -2232,7 +2336,7 @@ const orbitFrame=(()=>{
   reinSound(project(stations[0])[0]/wd*2-1,visible(stations[0])?.93:.61);
   const couplings=[at(79,2,-33),at(79,2,33)];
   const guides=[reinGuide(0),reinGuide(1)];
-  const {hands,lamp,rearLamp}=coach(age,recoil(.39));
+  const {hands,lamp,starboard,rearLamp}=coach(age,recoil(.39));
   let previous=hands,trace=couplings;
   for(let pair=0;pair<3;pair++){
    const bits=[],hitch=[];
@@ -2265,12 +2369,14 @@ const orbitFrame=(()=>{
   refreshPlate(stagePose,diameter);
   wash(rearLamp,stagePose,diameter,rx,ry,age);
   renderLit(mid[0],mid[1],sc,stations.some(p=>p[2]>horizon-85*sc));
-  // The aft source stays in world space for the castle lighting pass.
-  const [aftX,aftY]=project(rearLamp);
-  const rimDistance=hypot(aftX-wd*.5-rx,aftY-ht*.5+ry)-edge;
-  const clearGlass=max(smooth((rearLamp[2]-radius*radius/F)/(72*sc)),smooth(rimDistance/(36*sc)));
-  if(clearGlass>0)spot(rearLamp,56,.51*clearGlass,'255,162,55');
-  spot(lamp,64,.55+.07*sin(age*12),'255,167,62');
+  // The canvas stays behind opaque brass. Use each pane's projected centre.
+  for(const [i,light] of [lamp,starboard,rearLamp].entries()){
+   const [px,py]=project(light);
+   const rim=hypot(px-wd*.5-rx,py-ht*.5+ry)-edge;
+   const clearGlass=max(smooth((light[2]-radius*radius/F)/(72*sc)),smooth(rim/(36*sc)));
+   const aft=light===rearLamp;
+   if(clearGlass>0&&visible(light))paneAir(i,light,project,[rx,ry],(aft?.62:.49+.034*sin(age*12))*clearGlass)
+  }
   const foot=world(times(unit(add(lamp,center,-1)),R+.7));
   spot(foot,47,.27*sat(1-abs(hypot(...add(lamp,center,-1))-radius)/(145*sc)),'255,193,101');
   // Fine glints follow the runner track, fading in place as the sled passes.
