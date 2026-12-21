@@ -3,12 +3,15 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
-<style>html:not([data-scene]) { color-scheme: only light; background: #fff; }</style>
 <script>
-{
-  const preview = new URLSearchParams(location.search).getAll("nahled");
-  if (preview.length === 1 && preview[0] === "1") {
-    location.replace("../" + location.search + location.hash);
-  }
-}
+  const target = new URL("../", location.href);
+  target.search = location.search;
+  target.searchParams.delete("nahled");
+  target.searchParams.delete("v");
+  target.hash = location.hash;
+  location.replace(target);
 </script>
+<noscript><meta http-equiv="refresh" content="0;url=../"></noscript>
+</head>
+<body></body>
+</html>

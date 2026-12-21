@@ -1,17 +1,20 @@
 <!doctype html>
-<html lang="cs">
+<html lang="cs" data-root="../" data-scene="santa" data-build="5ea442854c9a">
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
-<style>html:not([data-scene]) { color-scheme: only light; background: #fff; }</style>
 <script>
 {
-  const preview = new URLSearchParams(location.search).getAll("nahled");
-  if (preview.length === 1 && preview[0] === "1") {
-    document.documentElement.dataset.root = "../";
-    document.documentElement.dataset.scene = "santa";
-    document.documentElement.dataset.build = "5ea442854c9a";
-    document.write(`<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  const url = new URL(location.href);
+  if (url.searchParams.has("nahled")) {
+    url.searchParams.delete("nahled");
+    url.searchParams.delete("v");
+    url.pathname = url.pathname.replace(/index[.]html$/, "");
+    history.replaceState(history.state, "", url);
+  }
+}
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#03060c">
 <title>Náměšť nad Oslavou · Vánoční sněžítko · Santa</title>
 <link rel="preload" href="../mobile/000.webp?v=1920b" as="image">
@@ -101,7 +104,7 @@ h1{position:relative;width:max-content;margin-inline:auto}
 </svg></div>
 </main>
 <canvas id="flight" aria-hidden="true"></canvas>
-<header><small>Vánoční sněžítko</small><h1>Náměšť nad Oslavou<a class="switch" href="../?nahled=1" aria-label="Přejít na prskavku s Tichou nocí" title="Přejít na prskavku s Tichou nocí"><svg aria-hidden="true" focusable="false" viewBox="0 0 42 57">
+<header><small>Vánoční sněžítko</small><h1>Náměšť nad Oslavou<a class="switch" href="../" aria-label="Přejít na prskavku s Tichou nocí" title="Přejít na prskavku s Tichou nocí"><svg aria-hidden="true" focusable="false" viewBox="0 0 42 57">
  <defs>
   <radialGradient id="sparkFire"><stop stop-color="#fffdec"/><stop offset=".21" stop-color="#ffd374" stop-opacity=".73"/><stop offset=".6" stop-color="#eca74a" stop-opacity=".13"/><stop offset="1" stop-color="#ec9224" stop-opacity="0"/></radialGradient>
   <linearGradient id="wire" x2="0" y2="1"><stop stop-color="#fff5bf"/><stop offset=".42" stop-color="#db9e4a"/><stop offset="1" stop-color="#957559"/></linearGradient>
@@ -125,12 +128,8 @@ h1{position:relative;width:max-content;margin-inline:auto}
 <button id="flakes" aria-label="Sněžení" title="Zatřást a spustit sněžení" aria-pressed="false"><svg viewBox="0 0 24 24"><g id="arm"><path d="M12 1v22M9 4l3 3 3-3M9 20l3-3 3 3"/></g><use href="#arm" transform="rotate(60 12 12)"/><use href="#arm" transform="rotate(120 12 12)"/></svg></button>
 </nav>
 <button id="audio" hidden aria-label="Zvuk spřežení" aria-pressed="true" title="Ztlumit zvuk"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
-<script defer src="sound.min.js?v=5ea442854c9a"><\/script>
-<script defer src="../flight.js?v=13"><\/script>
-<script defer src="../bank.js?v=1"><\/script>
-<script defer src="globe.min.js?v=5ea442854c9a"><\/script>
+<script defer src="sound.min.js?v=5ea442854c9a"></script>
+<script defer src="../flight.js?v=13"></script>
+<script defer src="../bank.js?v=1"></script>
+<script defer src="globe.min.js?v=5ea442854c9a"></script>
 </body></html>
-`);
-  }
-}
-</script>
